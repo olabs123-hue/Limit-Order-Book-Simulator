@@ -1,4 +1,4 @@
-# Bloomberg portfolio benchmark — historical result
+# Historical benchmark — separate local implementation
 
 These measurements were recorded on 2026-10-22 from a **separate local portfolio implementation**, not independently reproduced against this GitHub repository's current code. Do not interpret the figure as a benchmark of the code in this repository until the corresponding benchmark executable has been integrated and rerun.
 
