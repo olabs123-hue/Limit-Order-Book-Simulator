@@ -496,6 +496,23 @@ public:
         return false;
     }
 
+    std::vector<Trade> amend(uint64_t id, double price, int quantity) {
+        // Deliberately simple reference logic, independent of production indexes.
+        for (std::size_t i = 0; i < resting.size(); ++i) {
+            if (resting[i].id != id) continue;
+            Order candidate = resting[i];
+            if (candidate.price == price && quantity <= candidate.quantity) {
+                resting[i].quantity = quantity;
+                return {};
+            }
+            resting.erase(resting.begin() + static_cast<std::ptrdiff_t>(i));
+            candidate.price = price;
+            candidate.quantity = quantity;
+            return add(candidate);
+        }
+        throw std::invalid_argument("oracle amendment target is absent");
+    }
+
     std::vector<Order> snapshot() const {
         auto result = resting;
         std::stable_sort(result.begin(), result.end(), [](const Order& a, const Order& b) {
@@ -754,4 +771,53 @@ TEST(OrderBookAmend, InvalidAmendmentsLeaveOrderIntact) {
     auto trades = book.addOrder(makeOrder(2, Side::BUY, 100.00, 10));
     ASSERT_EQ(trades.size(), 1u);
     EXPECT_EQ(trades[0].quantity, 10);
+}
+
+// ---------------------------------------------------------------- randomized amendments against an independent oracle
+TEST(OrderBookDifferential, MixedAmendsPreserveMatchingAndPriority) {
+    for (uint32_t seed : {11u, 31u, 73u, 2027u}) {
+        SCOPED_TRACE(seed);
+        std::mt19937 rng(seed);
+        std::uniform_int_distribution<int> op(0, 99);
+        std::uniform_int_distribution<int> ticks(9900, 10100);
+        std::uniform_int_distribution<int> qty(1, 75);
+        OrderBook actual;
+        ReferenceBook oracle;
+        uint64_t nextId = 1;
+        for (int step = 0; step < 2500; ++step) {
+            SCOPED_TRACE(step);
+            const int action = op(rng);
+            std::vector<Trade> got, expected;
+            if (action < 55 || oracle.resting.empty()) {
+                const Order order{nextId++, rng() % 2 ? Side::BUY : Side::SELL,
+                    ticks(rng) / 100.0, qty(rng), static_cast<uint64_t>(step)};
+                got = actual.addOrder(order);
+                expected = oracle.add(order);
+            } else {
+                const Order target = oracle.resting[rng() % oracle.resting.size()];
+                if (action < 70) {
+                    EXPECT_EQ(actual.cancelOrder(target.id), oracle.cancel(target.id));
+                } else if (action < 80) {
+                    const int n = qty(rng);
+                    EXPECT_EQ(actual.reduceOrder(target.id, n), oracle.reduce(target.id, n));
+                } else {
+                    // Exercise same-price decreases, increases that lose FIFO,
+                    // repricing without crossing, and aggressive crossing prices.
+                    const double price = action < 85 ? target.price : ticks(rng) / 100.0;
+                    const int n = action < 85 ? std::max(1, target.quantity / 2) :
+                        action < 90 ? target.quantity + 1 : qty(rng);
+                    got = actual.amendOrder(target.id, price, n);
+                    expected = oracle.amend(target.id, price, n);
+                }
+            }
+            ASSERT_EQ(got.size(), expected.size());
+            for (std::size_t i = 0; i < got.size(); ++i) {
+                EXPECT_EQ(got[i].buy_order_id, expected[i].buy_order_id);
+                EXPECT_EQ(got[i].sell_order_id, expected[i].sell_order_id);
+                EXPECT_DOUBLE_EQ(got[i].price, expected[i].price);
+                EXPECT_EQ(got[i].quantity, expected[i].quantity);
+            }
+            compareBookStates(actual, oracle);
+        }
+    }
 }
