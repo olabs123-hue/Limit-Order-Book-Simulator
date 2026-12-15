@@ -1,6 +1,15 @@
 # Limit Order Book Simulator
 
-A price-time priority limit order book matching engine in C++.
+A single-threaded C++17 price-time-priority limit order book matching engine and testbed. Not a production exchange, not a trading service, and not connected to an external market.
+
+## Correctness hardening (proposed in PR #1)
+
+- Reject invalid order sides, non-positive quantities, non-finite/non-positive prices, and reused IDs before processing an incoming order. IDs are unique for the lifetime of a book, including after fill and cancellation.
+- `reduceOrder(id, new_quantity)` only permits a strictly positive **decrease** of a resting order's quantity; it preserves price-time priority. Quantity increases and price amendments are intentionally unsupported.
+- `bestBid()`, `bestAsk()`, and `restingOrders()` provide read-only snapshots for inspection and testing; the snapshots allocate and are not part of the benchmarked hot path.
+- A deliberately simple independent reference matcher checks trade IDs, prices, quantities, FIFO ordering, remaining orders, and top-of-book results under five deterministic 3,000-command mixed-operation sequences. GitHub Actions also runs ASan/UBSan when this PR is merged.
+
+**Limitations:** Prices are currently represented as `double`; tick-size validation and integer tick representation remain future work. The code is not thread-safe. `addOrder` allocates for trades and resting orders, and the lifetime ID set grows with the number of accepted commands. No guarantee of strong exception safety under allocator failures is made. This is not order-gateway validation, risk management, or a durable matching engine.
 
 ## Design
 - `buy_levels_`: `std::map<double, std::list<Order>, std::greater<double>>` — sorted descending (best bid first). O(log N) insertion of a new price level.
@@ -29,6 +38,9 @@ order's price, partial fills on both sides, price priority, FIFO time priority w
 cancellation, pruning of empty price levels, and randomized invariants. CI runs them on every push.
 
 ## Benchmark results
+
+**Historical baseline only:** These measurements predate PR #1's validation, ID-tracking, oracle and new APIs. Do not reuse them as performance measurements of the hardened branch without rerunning `lob_benchmark` under comparable conditions. The 1M-order benchmark measures only order additions and does not cover cancellation, reductions, network or replay latency.
+
 1,000,000 random orders, single thread, `g++ -O2`. Timings include per-call `steady_clock`
 overhead. Only order adds (with matching) are timed; cancellations are not benchmarked.
 
