@@ -33,6 +33,12 @@ The optional POSIX `lob_journal_benchmark` compares **the same 1,200 synthetic c
 
 `lob_group_fsync_benchmark` compares one `fsync` per record against group sizes 8, 32 and 128 for 1,200 sequential synthetic submit records, repeating each configuration three times. It checks the reopened file's command count/order and emits a CSV with elapsed time, records/s and `fsync` call count. The `group-fsync-evidence` CI job uploads the raw results and runner metadata; see [CI-backed measurements and limitations](docs/GROUP_FSYNC_EXPERIMENT.md). These journal-only throughput measurements **exclude matching logic**, actual exchange workload, client acknowledgement and event-processing guarantees. This is not a safe drop-in replacement for the per-command journaling policy used by `JournaledOrderBook`.
 
+## Framed committed-batch recovery experiment
+
+A separate POSIX-only `CommittedBatchJournal` uses explicit BEGIN and COMMIT records around checksummed commands, an exclusive advisory writer lock, and one `fsync` per fully written batch. Recovery accepts only fully framed, CRC-validated batches and discards an incomplete terminal batch; corruption in a fully sized frame fails closed. See [the full format and recovery specification](docs/COMMITTED_BATCH_FORMAT.md).
+
+**This is not yet integrated with order matching or client acknowledgements.** A persisted fully formed batch may be recovered even if an interruption prevented the original caller receiving an `fsync` result. The previously published group-throughput numbers are for a different, non-framed journal format and must not be attributed to this implementation.
+
 ## Price representation
 
 The engine uses integer cent ticks for bid/ask price-level ordering and matching comparisons, avoiding floating-point values as keys in the core maps. To preserve the existing C++ demo and tests, incoming API prices remain `double` and are converted once to integer cents after strict finite/positive, 0.01-grid and range checks. This is a configurable product-specific limitation: instruments requiring fractional-cent ticks would need a different tick scale and API. No claim of general-purpose exchange price support is made.
