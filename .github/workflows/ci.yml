@@ -128,3 +128,27 @@ jobs:
           name: lob-preflight-comparison
           path: preflight-evidence/
           retention-days: 30
+
+  integrated-batch-benchmark-evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure integrated batch benchmark
+        run: cmake -S . -B build-integrated -DCMAKE_BUILD_TYPE=Release
+      - name: Build integrated workload benchmark
+        run: cmake --build build-integrated --target lob_integrated_batch_benchmark --parallel 2
+      - name: Collect three matched trials and runner metadata
+        shell: bash
+        run: |
+          mkdir -p integrated-batch-evidence
+          echo "commit=${GITHUB_SHA}" > integrated-batch-evidence/metadata.txt
+          uname -a >> integrated-batch-evidence/metadata.txt
+          lscpu >> integrated-batch-evidence/metadata.txt
+          c++ --version >> integrated-batch-evidence/metadata.txt
+          ./build-integrated/lob_integrated_batch_benchmark | tee integrated-batch-evidence/results.txt
+      - name: Upload integrated benchmark evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: lob-integrated-batch-workload
+          path: integrated-batch-evidence/
+          retention-days: 30
