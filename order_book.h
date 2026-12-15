@@ -41,6 +41,12 @@ public:
     std::optional<double> bestBid() const;
     std::optional<double> bestAsk() const;
     std::vector<Order> restingOrders() const;
+    // Average O(1) read-only lookup, avoiding full snapshots for command validation.
+    std::optional<int> restingQuantity(uint64_t order_id) const {
+        auto it = order_index_.find(order_id);
+        if (it == order_index_.end()) return std::nullopt;
+        return it->second.it->quantity;
+    }
 
     void printBook() const;
 
