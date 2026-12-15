@@ -40,4 +40,8 @@ if(UNIX)
   add_executable(durable_command_log_tests tests/durable_command_log_test.cpp)
   target_link_libraries(durable_command_log_tests PRIVATE order_book GTest::gtest_main)
   gtest_discover_tests(durable_command_log_tests)
+
+  add_executable(journaled_order_book_tests tests/journaled_order_book_test.cpp)
+  target_link_libraries(journaled_order_book_tests PRIVATE order_book GTest::gtest_main)
+  gtest_discover_tests(journaled_order_book_tests)
 endif()
