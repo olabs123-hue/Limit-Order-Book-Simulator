@@ -49,6 +49,10 @@ if(UNIX)
   add_executable(lob_journal_benchmark benchmarks/journal_overhead.cpp)
   target_link_libraries(lob_journal_benchmark PRIVATE order_book)
 
+  add_executable(batch_retry_tests tests/batch_retry_test.cpp)
+  target_link_libraries(batch_retry_tests PRIVATE order_book GTest::gtest_main)
+  gtest_discover_tests(batch_retry_tests)
+
   add_executable(journaled_batch_order_book_tests tests/journaled_batch_order_book_test.cpp)
   target_link_libraries(journaled_batch_order_book_tests PRIVATE order_book GTest::gtest_main)
   gtest_discover_tests(journaled_batch_order_book_tests)
