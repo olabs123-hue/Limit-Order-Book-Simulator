@@ -4,9 +4,10 @@
 // frames are replayed after a restart. All changes are applied to the live
 // in-memory matcher only AFTER appendCommitted() returns from fsync.
 //
-// Preflight deliberately replays history into a temporary engine to validate
-// every command in a batch before persistence. This is O(history) per batch,
-// suitable for correctness experiments, NOT high-throughput execution.
+// Preflight clones the current matcher state and validates the complete
+// candidate batch against that independent copy. This is O(resting orders +
+// historic unique IDs + batch cost), not O(all historic matching commands).
+// Still not a zero-allocation/production low-latency path.
 #include "committed_batch_journal.h"
 #include "order_book.h"
 #include <cmath>
@@ -36,10 +37,8 @@ public:
         // Preflight *the complete ordered batch*, including interactions
         // among its own orders. Rejecting a late invalid command must not
         // write even an early command from this batch to durable storage.
-        OrderBook preview;
-        std::unordered_set<uint64_t> previewSeen;
-        for (const auto& historic : journal_.records())
-            apply(preview,previewSeen,historic);
+        OrderBook preview(book_);
+        std::unordered_set<uint64_t> previewSeen(seen_);
         for (const auto& cmd : batch)
             apply(preview,previewSeen,cmd);
 

@@ -837,3 +837,67 @@ TEST(OrderBookDifferential, MixedAmendsPreserveMatchingAndPriority) {
         }
     }
 }
+
+
+// ---------------------------------------------------------------- deep-copy consistency and iterator independence
+TEST(OrderBookCopy, DeepCopyRetainsFIFOAndIndependentCancellationIndex) {
+    OrderBook original;
+    original.addOrder(makeOrder(1,Side::SELL,100.0,8));
+    original.addOrder(makeOrder(2,Side::SELL,100.0,6));
+    original.addOrder(makeOrder(3,Side::BUY,99.0,5));
+    original.addOrder(makeOrder(4,Side::BUY,100.0,3)); // partially fill 1
+    ASSERT_EQ(original.restingOrderCount(),3u);
+
+    OrderBook clone(original);
+    EXPECT_EQ(clone.restingOrders().size(),original.restingOrders().size());
+    EXPECT_EQ(clone.restingQuantity(1).value(),5);
+    EXPECT_TRUE(clone.cancelOrder(2)); // iterators must target clone, not original
+    EXPECT_FALSE(clone.cancelOrder(2));
+    EXPECT_TRUE(original.restingQuantity(2).has_value());
+    EXPECT_EQ(clone.restingOrderCount(),2u);
+    EXPECT_EQ(original.restingOrderCount(),3u);
+    auto fills=clone.addOrder(makeOrder(5,Side::BUY,100.0,5));
+    ASSERT_EQ(fills.size(),1u);
+    EXPECT_EQ(fills[0].sell_order_id,1u);
+    EXPECT_EQ(fills[0].quantity,5);
+    EXPECT_EQ(original.restingQuantity(1).value(),5);
+    EXPECT_FALSE(clone.restingQuantity(1).has_value());
+    EXPECT_THROW(clone.addOrder(makeOrder(4,Side::BUY,99.0,1)),std::invalid_argument);
+    EXPECT_THROW(clone.addOrder(makeOrder(2,Side::SELL,101.0,1)),std::invalid_argument);
+}
+
+TEST(OrderBookCopy, ClonedPriceLevelsPreserveOrderAndAmendPriority) {
+    OrderBook original;
+    original.addOrder(makeOrder(1,Side::BUY,99.0,4));
+    original.addOrder(makeOrder(2,Side::BUY,100.0,4));
+    original.addOrder(makeOrder(3,Side::BUY,100.0,5));
+    original.addOrder(makeOrder(4,Side::SELL,102.0,3));
+    OrderBook clone(original);
+    const auto snapshot=clone.restingOrders();
+    ASSERT_EQ(snapshot.size(),4u);
+    EXPECT_EQ(snapshot[0].id,2u);
+    EXPECT_EQ(snapshot[1].id,3u);
+    EXPECT_EQ(snapshot[2].id,1u);
+    EXPECT_EQ(snapshot[3].id,4u);
+    EXPECT_TRUE(clone.amendOrder(2,100.0,9).empty()); // increased size loses FIFO
+    auto fills=clone.addOrder(makeOrder(5,Side::SELL,100.0,5));
+    ASSERT_EQ(fills.size(),1u);
+    EXPECT_EQ(fills[0].buy_order_id,3u);
+    EXPECT_EQ(fills[0].quantity,5);
+    EXPECT_EQ(original.restingOrderCount(),4u);
+}
+
+TEST(OrderBookCopy, EmptyCloneAndFullyFilledIdsRemainIndependent) {
+    OrderBook original;
+    original.addOrder(makeOrder(1,Side::SELL,100.0,4));
+    original.addOrder(makeOrder(2,Side::BUY,100.0,4));
+    ASSERT_EQ(original.restingOrderCount(),0u);
+    OrderBook clone(original);
+    EXPECT_EQ(clone.restingOrderCount(),0u);
+    EXPECT_FALSE(clone.bestAsk().has_value());
+    EXPECT_THROW(clone.addOrder(makeOrder(1,Side::BUY,98.0,1)),std::invalid_argument);
+    EXPECT_THROW(clone.addOrder(makeOrder(2,Side::BUY,98.0,1)),std::invalid_argument);
+    clone.addOrder(makeOrder(3,Side::BUY,98.0,1));
+    EXPECT_EQ(clone.restingOrderCount(),1u);
+    EXPECT_EQ(original.restingOrderCount(),0u);
+}

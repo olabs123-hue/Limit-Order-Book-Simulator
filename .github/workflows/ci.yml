@@ -105,3 +105,26 @@ jobs:
           name: lob-group-fsync-experiment
           path: group-fsync-evidence/
           retention-days: 30
+
+  preflight-benchmark-evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure optimized preflight benchmark
+        run: cmake -S . -B build-preflight -DCMAKE_BUILD_TYPE=Release
+      - name: Build preflight comparison
+        run: cmake --build build-preflight --target lob_preflight_benchmark --parallel 2
+      - name: Capture raw timing and CPU/compiler metadata
+        shell: bash
+        run: |
+          mkdir -p preflight-evidence
+          echo "commit=${GITHUB_SHA}" > preflight-evidence/metadata.txt
+          lscpu >> preflight-evidence/metadata.txt
+          c++ --version >> preflight-evidence/metadata.txt
+          ./build-preflight/lob_preflight_benchmark | tee preflight-evidence/results.txt
+      - name: Upload benchmark report
+        uses: actions/upload-artifact@v4
+        with:
+          name: lob-preflight-comparison
+          path: preflight-evidence/
+          retention-days: 30

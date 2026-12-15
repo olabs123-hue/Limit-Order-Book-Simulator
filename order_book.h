@@ -19,6 +19,12 @@ struct Trade {
 
 class OrderBook {
 public:
+    OrderBook() = default;
+    // Deep copy rebuilds cancellation indexes: copying list iterators directly
+    // would leave the copy pointing into the original price-level lists.
+    OrderBook(const OrderBook& other);
+    OrderBook& operator=(const OrderBook&) = delete;
+
     // Add a new limit order. Attempts to match it against the book first;
     // whatever quantity isn't filled gets rested in the book.
     // Returns the trades generated. Invalid or reused IDs throw std::invalid_argument.

@@ -25,6 +25,23 @@ int64_t toTicks(double price) {
 double fromTicks(int64_t ticks) { return static_cast<double>(ticks) / kTickScale; }
 } // namespace
 
+OrderBook::OrderBook(const OrderBook& other)
+    : buy_levels_(other.buy_levels_),
+      sell_levels_(other.sell_levels_),
+      seen_order_ids_(other.seen_order_ids_) {
+    order_index_.reserve(other.order_index_.size());
+    for (auto& level : buy_levels_) {
+        for (auto it = level.second.begin(); it != level.second.end(); ++it) {
+            order_index_.emplace(it->id, OrderLocation{Side::BUY, level.first, it});
+        }
+    }
+    for (auto& level : sell_levels_) {
+        for (auto it = level.second.begin(); it != level.second.end(); ++it) {
+            order_index_.emplace(it->id, OrderLocation{Side::SELL, level.first, it});
+        }
+    }
+}
+
 std::vector<Trade> OrderBook::addOrder(Order order) {
     // Validate before any matching or mutation: malformed orders must not
     // alter resting liquidity or create an inconsistent cancellation index.
