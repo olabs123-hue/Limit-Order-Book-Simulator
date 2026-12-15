@@ -5,7 +5,7 @@ A single-threaded C++17 price-time-priority limit order book matching engine and
 ## Correctness hardening (proposed in PR #1)
 
 - Reject invalid order sides, non-positive quantities, non-finite/non-positive prices, and reused IDs before processing an incoming order. IDs are unique for the lifetime of a book, including after fill and cancellation.
-- `reduceOrder(id, new_quantity)` only permits a strictly positive **decrease** of a resting order's quantity; it preserves price-time priority. Quantity increases and price amendments are intentionally unsupported.
+- `reduceOrder(id, new_quantity)` permits a strictly positive decrease without losing FIFO priority. `amendOrder(id, price, quantity)` retains time priority on same-price decreases or no-op amendments; increases or price changes lose that priority, remove the old resting order, and may execute against the opposite side. Unknown orders or invalid replacements are rejected before state mutation. Allocation failures are not transactionally rolled back.
 - `bestBid()`, `bestAsk()`, and `restingOrders()` provide read-only snapshots for inspection and testing; the snapshots allocate and are not part of the benchmarked hot path.
 - A deliberately simple independent reference matcher checks trade IDs, prices, quantities, FIFO ordering, remaining orders, and top-of-book results under five deterministic 3,000-command mixed-operation sequences. GitHub Actions also runs ASan/UBSan when this PR is merged.
 
