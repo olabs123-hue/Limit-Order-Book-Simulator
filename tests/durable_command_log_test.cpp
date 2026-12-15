@@ -2,6 +2,9 @@
 #include "order_book.h"
 #include <gtest/gtest.h>
 #include <cstdio>
+#include <cstdlib>
+#include <stdexcept>
+#include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <vector>
