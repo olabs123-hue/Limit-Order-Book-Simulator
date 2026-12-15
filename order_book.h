@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <functional>
 #include <unordered_set>
+#include <optional>
 #include <iostream>
 
 struct Trade {
@@ -26,6 +27,15 @@ public:
 
     // Cancel a resting order by id. O(1) average case.
     bool cancelOrder(uint64_t order_id);
+
+    // Decrease resting quantity without changing FIFO priority. Returns false
+    // if the ID is absent or the requested quantity is not a strict reduction.
+    bool reduceOrder(uint64_t order_id, int new_quantity);
+
+    // Read-only views for market data and deterministic correctness tests.
+    std::optional<double> bestBid() const;
+    std::optional<double> bestAsk() const;
+    std::vector<Order> restingOrders() const;
 
     void printBook() const;
 
