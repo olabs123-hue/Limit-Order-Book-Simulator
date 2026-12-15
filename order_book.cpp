@@ -157,3 +157,36 @@ void OrderBook::printBook() const {
     }
     std::cout << "------------------------\n";
 }
+
+// A quantity reduction does not alter price-time priority. A size increase
+// would require a new queue position and is intentionally not supported.
+bool OrderBook::reduceOrder(uint64_t order_id, int new_quantity) {
+    auto it = order_index_.find(order_id);
+    if (it == order_index_.end() || new_quantity <= 0 || new_quantity >= it->second.it->quantity) {
+        return false;
+    }
+    it->second.it->quantity = new_quantity;
+    return true;
+}
+
+std::optional<double> OrderBook::bestBid() const {
+    if (buy_levels_.empty()) return std::nullopt;
+    return buy_levels_.begin()->first;
+}
+
+std::optional<double> OrderBook::bestAsk() const {
+    if (sell_levels_.empty()) return std::nullopt;
+    return sell_levels_.begin()->first;
+}
+
+std::vector<Order> OrderBook::restingOrders() const {
+    std::vector<Order> result;
+    result.reserve(order_index_.size());
+    for (const auto& [price, queue] : buy_levels_) {
+        for (const auto& order : queue) result.push_back(order);
+    }
+    for (const auto& [price, queue] : sell_levels_) {
+        for (const auto& order : queue) result.push_back(order);
+    }
+    return result;
+}
