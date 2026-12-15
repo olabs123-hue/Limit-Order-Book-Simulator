@@ -6,6 +6,7 @@
 #include <vector>
 #include <cstddef>
 #include <functional>
+#include <unordered_set>
 #include <iostream>
 
 struct Trade {
@@ -19,7 +20,8 @@ class OrderBook {
 public:
     // Add a new limit order. Attempts to match it against the book first;
     // whatever quantity isn't filled gets rested in the book.
-    // Returns the trades generated.
+    // Returns the trades generated. Invalid or reused IDs throw std::invalid_argument.
+    // Order IDs must remain unique even after an order is filled or cancelled.
     std::vector<Trade> addOrder(Order order);
 
     // Cancel a resting order by id. O(1) average case.
@@ -48,6 +50,9 @@ private:
         std::list<Order>::iterator it;
     };
     std::unordered_map<uint64_t, OrderLocation> order_index_;
+
+    // IDs are unique for the lifetime of the book, even after fill or cancel.
+    std::unordered_set<uint64_t> seen_order_ids_;
 
     std::vector<Trade> matchBuy(Order& incoming);
     std::vector<Trade> matchSell(Order& incoming);
