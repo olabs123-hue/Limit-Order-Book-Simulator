@@ -1,6 +1,24 @@
 #include "order_book.h"
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
 
 std::vector<Trade> OrderBook::addOrder(Order order) {
+    // Validate before any matching or mutation: malformed orders must not
+    // alter resting liquidity or create an inconsistent cancellation index.
+    if (order.side != Side::BUY && order.side != Side::SELL) {
+        throw std::invalid_argument("invalid order side");
+    }
+    if (!std::isfinite(order.price) || order.price <= 0.0) {
+        throw std::invalid_argument("price must be finite and positive");
+    }
+    if (order.quantity <= 0) {
+        throw std::invalid_argument("quantity must be positive");
+    }
+    if (!seen_order_ids_.insert(order.id).second) {
+        throw std::invalid_argument("order ID already used");
+    }
+
     std::vector<Trade> trades;
 
     if (order.side == Side::BUY) {
