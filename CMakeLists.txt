@@ -40,6 +40,9 @@ gtest_discover_tests(order_book_tests)
 
 # POSIX journal and recovery tests; the journal uses open/pread/pwrite/fsync.
 if(UNIX)
+  add_executable(lob_integrated_batch_benchmark benchmarks/integrated_batch_workload.cpp)
+  target_link_libraries(lob_integrated_batch_benchmark PRIVATE order_book)
+
   add_executable(lob_group_fsync_benchmark benchmarks/group_fsync.cpp)
   target_link_libraries(lob_group_fsync_benchmark PRIVATE order_book)
 
