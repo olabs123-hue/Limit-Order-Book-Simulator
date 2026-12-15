@@ -9,11 +9,15 @@ A single-threaded C++17 price-time-priority limit order book matching engine and
 - `bestBid()`, `bestAsk()`, and `restingOrders()` provide read-only snapshots for inspection and testing; the snapshots allocate and are not part of the benchmarked hot path.
 - A deliberately simple independent reference matcher checks trade IDs, prices, quantities, FIFO ordering, remaining orders, and top-of-book results under five deterministic 3,000-command mixed-operation sequences. GitHub Actions also runs ASan/UBSan when this PR is merged.
 
-**Limitations:** Prices are currently represented as `double`; tick-size validation and integer tick representation remain future work. The code is not thread-safe. `addOrder` allocates for trades and resting orders, and the lifetime ID set grows with the number of accepted commands. No guarantee of strong exception safety under allocator failures is made. This is not order-gateway validation, risk management, or a durable matching engine.
+**Limitations:** Prices enter the legacy public API as `double`, but are validated on a 0.01 grid and represented as `int64_t` cents inside the price-level maps; trade and snapshot APIs still expose decimal `double` values. Prices must be finite, positive, on-grid and within the exact integer-conversion bound. Fully integer-typed external commands remain future work. The code is not thread-safe. `addOrder` allocates for trades and resting orders, and the lifetime ID set grows with the number of accepted commands. No guarantee of strong exception safety under allocator failures is made. This is not order-gateway validation, risk management, or a durable matching engine.
+
+## Price representation
+
+The engine uses integer cent ticks for bid/ask price-level ordering and matching comparisons, avoiding floating-point values as keys in the core maps. To preserve the existing C++ demo and tests, incoming API prices remain `double` and are converted once to integer cents after strict finite/positive, 0.01-grid and range checks. This is a configurable product-specific limitation: instruments requiring fractional-cent ticks would need a different tick scale and API. No claim of general-purpose exchange price support is made.
 
 ## Design
-- `buy_levels_`: `std::map<double, std::list<Order>, std::greater<double>>` — sorted descending (best bid first). O(log N) insertion of a new price level.
-- `sell_levels_`: `std::map<double, std::list<Order>>` — sorted ascending (best ask first).
+- `buy_levels_`: `std::map<int64_t, std::list<Order>, std::greater<int64_t>>` — sorted descending (best bid first). O(log N) insertion of a new price level.
+- `sell_levels_`: `std::map<int64_t, std::list<Order>>` — sorted ascending (best ask first).
 - `order_index_`: `std::unordered_map<order_id, iterator>` — enables O(1) average-case order cancellation by holding a direct iterator into the resting order's position in its price level's list.
 - Empty price levels are erased after fills and cancels.
 
