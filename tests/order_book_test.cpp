@@ -617,3 +617,91 @@ TEST(OrderBookPriceTicks, DecimalBoundaryAndCancellationHaveStableIndex) {
     EXPECT_FALSE(book.bestBid().has_value());
     EXPECT_DOUBLE_EQ(*book.bestAsk(), 0.03);
 }
+
+
+// ---------------------------------------------------------------- deterministic command-log replay
+
+namespace {
+struct ReplayCommand {
+    int kind; // 0: submit, 1: cancel, 2: reduce
+    Order order;
+    uint64_t target;
+    int quantity;
+};
+
+uint64_t updateDigest(uint64_t hash, uint64_t value) {
+    // FNV-1a over a canonical sequence of 64-bit integers (little-endian bytes).
+    for (int i = 0; i < 8; ++i) {
+        hash ^= (value & 0xffu);
+        hash *= 1099511628211ULL;
+        value >>= 8;
+    }
+    return hash;
+}
+
+uint64_t digestBook(const OrderBook& book) {
+    uint64_t hash = 14695981039346656037ULL;
+    for (const auto& order : book.restingOrders()) {
+        hash = updateDigest(hash, order.id);
+        hash = updateDigest(hash, order.side == Side::BUY ? 1u : 2u);
+        hash = updateDigest(hash, static_cast<uint64_t>(std::llround(order.price * 100.0)));
+        hash = updateDigest(hash, static_cast<uint64_t>(order.quantity));
+    }
+    return hash;
+}
+
+uint64_t applyCommand(OrderBook& book, const ReplayCommand& command, uint64_t digest) {
+    digest = updateDigest(digest, static_cast<uint64_t>(command.kind));
+    if (command.kind == 0) {
+        const auto trades = book.addOrder(command.order);
+        digest = updateDigest(digest, trades.size());
+        for (const auto& trade : trades) {
+            digest = updateDigest(digest, trade.buy_order_id);
+            digest = updateDigest(digest, trade.sell_order_id);
+            digest = updateDigest(digest, static_cast<uint64_t>(std::llround(trade.price * 100.0)));
+            digest = updateDigest(digest, static_cast<uint64_t>(trade.quantity));
+        }
+    } else if (command.kind == 1) {
+        digest = updateDigest(digest, book.cancelOrder(command.target) ? 1u : 0u);
+    } else {
+        digest = updateDigest(digest, book.reduceOrder(command.target, command.quantity) ? 1u : 0u);
+    }
+    return digest;
+}
+} // namespace
+
+TEST(OrderBookReplay, RepeatedMixedCommandLogRebuildsIdenticalTradesAndBook) {
+    std::mt19937 rng(20261215);
+    std::uniform_int_distribution<int> choice(0, 9);
+    std::uniform_int_distribution<int> ticks(9900, 10100);
+    std::uniform_int_distribution<int> sizes(1, 100);
+    std::vector<ReplayCommand> log;
+    log.reserve(5000);
+    uint64_t nextId = 1;
+    for (int i = 0; i < 5000; ++i) {
+        const int kind = choice(rng);
+        if (kind < 7 || nextId == 1) {
+            log.push_back({0, Order{nextId++, rng() % 2 ? Side::BUY : Side::SELL,
+                ticks(rng) / 100.0, sizes(rng), static_cast<uint64_t>(i)}, 0, 0});
+        } else {
+            const auto target = 1u + (rng() % (nextId - 1));
+            log.push_back({kind < 9 ? 1 : 2,
+                Order{0, Side::BUY, 1.0, 1, 0}, target, sizes(rng)});
+        }
+    }
+    uint64_t referenceTrades = 0;
+    uint64_t referenceBook = 0;
+    for (int pass = 0; pass < 5; ++pass) {
+        OrderBook book;
+        uint64_t tradesDigest = 14695981039346656037ULL;
+        for (const auto& command : log) tradesDigest = applyCommand(book, command, tradesDigest);
+        const uint64_t stateDigest = digestBook(book);
+        if (pass == 0) {
+            referenceTrades = tradesDigest;
+            referenceBook = stateDigest;
+        } else {
+            EXPECT_EQ(tradesDigest, referenceTrades);
+            EXPECT_EQ(stateDigest, referenceBook);
+        }
+    }
+}
