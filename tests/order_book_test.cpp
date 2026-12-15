@@ -3,6 +3,9 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 #include <random>
 #include <unordered_map>
 #include <vector>
@@ -341,4 +344,54 @@ TEST(OrderBookInvariants, BuyAndSellFillsBalance) {
         }
     }
     EXPECT_EQ(buy_filled, sell_filled);
+}
+
+// ---------------------------------------------------------------- malformed inputs and identity safety
+
+TEST(OrderBookValidation, DuplicateRestingIdCannotOverwriteCancellationIndex) {
+    OrderBook book;
+    book.addOrder(makeOrder(7, Side::BUY, 99.0, 10));
+    EXPECT_THROW(book.addOrder(makeOrder(7, Side::BUY, 98.0, 11)), std::invalid_argument);
+    EXPECT_EQ(book.restingOrderCount(), 1u);
+    EXPECT_TRUE(book.cancelOrder(7));
+    EXPECT_EQ(book.restingOrderCount(), 0u);
+    EXPECT_EQ(book.bidLevelCount(), 0u);
+}
+
+TEST(OrderBookValidation, FilledAndCancelledIdsCannotBeReused) {
+    OrderBook book;
+    book.addOrder(makeOrder(1, Side::SELL, 100.0, 5));
+    book.addOrder(makeOrder(2, Side::BUY, 100.0, 5));
+    EXPECT_THROW(book.addOrder(makeOrder(1, Side::SELL, 101.0, 5)), std::invalid_argument);
+    EXPECT_THROW(book.addOrder(makeOrder(2, Side::BUY, 99.0, 5)), std::invalid_argument);
+    book.addOrder(makeOrder(3, Side::BUY, 99.0, 10));
+    ASSERT_TRUE(book.cancelOrder(3));
+    EXPECT_THROW(book.addOrder(makeOrder(3, Side::SELL, 102.0, 5)), std::invalid_argument);
+}
+
+TEST(OrderBookValidation, InvalidInputsDoNotConsumeRestingLiquidity) {
+    OrderBook book;
+    book.addOrder(makeOrder(1, Side::SELL, 100.0, 10));
+    EXPECT_THROW(book.addOrder(makeOrder(2, Side::BUY, 101.0, 0)), std::invalid_argument);
+    EXPECT_THROW(book.addOrder(makeOrder(3, Side::BUY, 101.0, -4)), std::invalid_argument);
+    EXPECT_THROW(book.addOrder(makeOrder(4, Side::BUY, 0.0, 4)), std::invalid_argument);
+    EXPECT_THROW(book.addOrder(makeOrder(5, Side::BUY, -1.0, 4)), std::invalid_argument);
+    EXPECT_THROW(book.addOrder(makeOrder(6, Side::BUY, std::numeric_limits<double>::infinity(), 4)), std::invalid_argument);
+    EXPECT_THROW(book.addOrder(makeOrder(7, Side::BUY, std::numeric_limits<double>::quiet_NaN(), 4)), std::invalid_argument);
+    EXPECT_THROW(book.addOrder(makeOrder(8, static_cast<Side>(99), 100.0, 4)), std::invalid_argument);
+    EXPECT_EQ(book.restingOrderCount(), 1u);
+    EXPECT_EQ(book.askLevelCount(), 1u);
+    auto trades = book.addOrder(makeOrder(2, Side::BUY, 101.0, 10));
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].quantity, 10);
+    EXPECT_EQ(book.restingOrderCount(), 0u);
+}
+
+TEST(OrderBookValidation, RejectedDuplicateDoesNotMatchAgainstOppositeSide) {
+    OrderBook book;
+    book.addOrder(makeOrder(1, Side::SELL, 100.0, 5));
+    EXPECT_THROW(book.addOrder(makeOrder(1, Side::BUY, 105.0, 5)), std::invalid_argument);
+    auto trades = book.addOrder(makeOrder(2, Side::BUY, 105.0, 5));
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].sell_order_id, 1u);
 }
