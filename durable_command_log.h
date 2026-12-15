@@ -92,18 +92,47 @@ public:
     Journal(const Journal&)=delete; Journal& operator=(const Journal&)=delete;
     const std::vector<Command>& records() const { return records_; }
     void append(const Command& command) {
+        if (poisoned_) throw std::runtime_error("journal requires reopening after write failure");
         const auto data=encode(command);
-        if(::lseek(fd_,0,SEEK_END)<0) throwErrno("seek append");
+        if(::lseek(fd_,0,SEEK_END)<0) { poisoned_=true; throwErrno("seek append"); }
         std::size_t written=0;
         while(written<data.size()) {
             const ssize_t n=::write(fd_,data.data()+written,data.size()-written);
             if(n<0 && errno==EINTR) continue;
-            if(n<=0) throwErrno("write journal");
+            if(n<=0) { poisoned_=true; throwErrno("write journal"); }
             written+=static_cast<std::size_t>(n);
         }
-        if(::fsync(fd_)<0) throwErrno("fsync journal");
+        if(::fsync(fd_)<0) { poisoned_=true; throwErrno("fsync journal"); }
         records_.push_back(command);
     }
+    // Experimental synchronous group append. Commands must be prevalidated by
+    // the caller: this is a disk-log primitive, NOT a transactional matcher API.
+    // All bytes are written before ONE fsync. No command should be acknowledged
+    // or applied until this function returns successfully.
+    void appendBatch(const std::vector<Command>& commands) {
+        if (poisoned_) throw std::runtime_error("journal requires reopening after write failure");
+        if (commands.empty()) return;
+        if (commands.size() > 4096)
+            throw std::invalid_argument("batch limited to 4096 commands");
+        std::vector<uint8_t> bytes;
+        bytes.reserve(commands.size()*kRecordSize);
+        for (const auto& cmd : commands) {
+            const auto record=encode(cmd); // validate entire batch before I/O
+            bytes.insert(bytes.end(),record.begin(),record.end());
+        }
+        records_.reserve(records_.size()+commands.size()); // allocate before I/O
+        if (::lseek(fd_,0,SEEK_END)<0) { poisoned_=true; throwErrno("seek batch"); }
+        std::size_t written=0;
+        while(written<bytes.size()) {
+            const ssize_t n=::write(fd_,bytes.data()+written,bytes.size()-written);
+            if(n<0 && errno==EINTR) continue;
+            if(n<=0) { poisoned_=true; throwErrno("write batch"); }
+            written+=static_cast<std::size_t>(n);
+        }
+        if(::fsync(fd_)<0) { poisoned_=true; throwErrno("fsync batch"); }
+        records_.insert(records_.end(),commands.begin(),commands.end());
+    }
+
 private:
     std::vector<Command> readAndRepair() {
         const off_t size=::lseek(fd_,0,SEEK_END);
@@ -128,6 +157,7 @@ private:
         return out;
     }
     int fd_=-1;
+    bool poisoned_=false;
     std::vector<Command> records_;
 };
 } // namespace loblog

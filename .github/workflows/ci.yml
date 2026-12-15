@@ -82,3 +82,26 @@ jobs:
           name: lob-journal-overhead
           path: journal-benchmark-evidence/
           retention-days: 30
+
+  group-fsync-evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure group benchmark
+        run: cmake -S . -B build-group -DCMAKE_BUILD_TYPE=Release
+      - name: Build journal group-fsync microbenchmark
+        run: cmake --build build-group --target lob_group_fsync_benchmark --parallel 2
+      - name: Collect raw results and runner metadata
+        shell: bash
+        run: |
+          mkdir -p group-fsync-evidence
+          echo "commit=${GITHUB_SHA}" > group-fsync-evidence/metadata.txt
+          lscpu >> group-fsync-evidence/metadata.txt
+          c++ --version >> group-fsync-evidence/metadata.txt
+          ./build-group/lob_group_fsync_benchmark | tee group-fsync-evidence/group-fsync.csv
+      - name: Upload evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: lob-group-fsync-experiment
+          path: group-fsync-evidence/
+          retention-days: 30
