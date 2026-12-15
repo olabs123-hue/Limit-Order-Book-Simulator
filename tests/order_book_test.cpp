@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <cmath>
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 #include <random>
@@ -394,4 +395,182 @@ TEST(OrderBookValidation, RejectedDuplicateDoesNotMatchAgainstOppositeSide) {
     auto trades = book.addOrder(makeOrder(2, Side::BUY, 105.0, 5));
     ASSERT_EQ(trades.size(), 1u);
     EXPECT_EQ(trades[0].sell_order_id, 1u);
+}
+
+
+// ---------------------------------------------------------------- order reduction and read-only views
+
+TEST(OrderBookAmend, ReduceRetainsOriginalFIFOPosition) {
+    OrderBook book;
+    book.addOrder(makeOrder(1, Side::SELL, 101.0, 10));
+    book.addOrder(makeOrder(2, Side::SELL, 101.0, 10));
+    EXPECT_TRUE(book.reduceOrder(1, 4));
+    EXPECT_FALSE(book.reduceOrder(1, 4));
+    EXPECT_FALSE(book.reduceOrder(1, 5));
+    EXPECT_FALSE(book.reduceOrder(1, 0));
+    EXPECT_FALSE(book.reduceOrder(999, 1));
+    auto trades = book.addOrder(makeOrder(3, Side::BUY, 101.0, 7));
+    ASSERT_EQ(trades.size(), 2u);
+    EXPECT_EQ(trades[0].sell_order_id, 1u);
+    EXPECT_EQ(trades[0].quantity, 4);
+    EXPECT_EQ(trades[1].sell_order_id, 2u);
+    EXPECT_EQ(trades[1].quantity, 3);
+    EXPECT_EQ(book.restingOrderCount(), 1u);
+}
+
+TEST(OrderBookViews, SnapshotAndTopOfBookReflectFillsAndCancellations) {
+    OrderBook book;
+    EXPECT_FALSE(book.bestBid().has_value());
+    EXPECT_FALSE(book.bestAsk().has_value());
+    book.addOrder(makeOrder(1, Side::BUY, 99.0, 5));
+    book.addOrder(makeOrder(2, Side::BUY, 100.0, 3));
+    book.addOrder(makeOrder(3, Side::SELL, 102.0, 8));
+    ASSERT_TRUE(book.bestBid().has_value());
+    ASSERT_TRUE(book.bestAsk().has_value());
+    EXPECT_DOUBLE_EQ(*book.bestBid(), 100.0);
+    EXPECT_DOUBLE_EQ(*book.bestAsk(), 102.0);
+    auto snapshot = book.restingOrders();
+    ASSERT_EQ(snapshot.size(), 3u);
+    EXPECT_EQ(snapshot[0].id, 2u);
+    EXPECT_EQ(snapshot[1].id, 1u);
+    EXPECT_EQ(snapshot[2].id, 3u);
+    EXPECT_TRUE(book.cancelOrder(2));
+    EXPECT_DOUBLE_EQ(*book.bestBid(), 99.0);
+    book.addOrder(makeOrder(4, Side::BUY, 103.0, 8));
+    EXPECT_FALSE(book.bestAsk().has_value());
+    EXPECT_EQ(book.restingOrders().size(), 1u);
+}
+
+// ---------------------------------------------------------------- independent, deliberately simple oracle
+
+namespace {
+
+class ReferenceBook {
+public:
+    std::vector<Trade> add(Order incoming) {
+        std::vector<Trade> trades;
+        while (incoming.quantity > 0) {
+            std::size_t best = resting.size();
+            for (std::size_t i = 0; i < resting.size(); ++i) {
+                const Order& candidate = resting[i];
+                if (candidate.side == incoming.side) continue;
+                const bool crosses = incoming.side == Side::BUY
+                    ? incoming.price >= candidate.price : incoming.price <= candidate.price;
+                if (!crosses) continue;
+                if (best == resting.size() ||
+                    (incoming.side == Side::BUY && candidate.price < resting[best].price) ||
+                    (incoming.side == Side::SELL && candidate.price > resting[best].price)) {
+                    best = i;
+                }
+                // A tie keeps the earlier arrival in the vector (FIFO).
+            }
+            if (best == resting.size()) break;
+            Order& maker = resting[best];
+            const int n = std::min(incoming.quantity, maker.quantity);
+            if (incoming.side == Side::BUY)
+                trades.push_back({incoming.id, maker.id, maker.price, n});
+            else
+                trades.push_back({maker.id, incoming.id, maker.price, n});
+            incoming.quantity -= n;
+            maker.quantity -= n;
+            if (maker.quantity == 0) resting.erase(resting.begin() + best);
+        }
+        if (incoming.quantity > 0) resting.push_back(incoming);
+        return trades;
+    }
+
+    bool cancel(uint64_t id) {
+        for (auto it = resting.begin(); it != resting.end(); ++it) {
+            if (it->id == id) { resting.erase(it); return true; }
+        }
+        return false;
+    }
+
+    bool reduce(uint64_t id, int quantity) {
+        for (auto& order : resting) {
+            if (order.id == id && quantity > 0 && quantity < order.quantity) {
+                order.quantity = quantity;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::vector<Order> snapshot() const {
+        auto result = resting;
+        std::stable_sort(result.begin(), result.end(), [](const Order& a, const Order& b) {
+            if (a.side != b.side) return a.side == Side::BUY;
+            if (a.price != b.price) return a.side == Side::BUY ? a.price > b.price : a.price < b.price;
+            return false; // stable_sort keeps FIFO for equal-price orders
+        });
+        return result;
+    }
+
+    std::vector<Order> resting;
+};
+
+void compareBookStates(const OrderBook& actual, const ReferenceBook& expected) {
+    const auto left = actual.restingOrders();
+    const auto right = expected.snapshot();
+    ASSERT_EQ(left.size(), right.size());
+    ASSERT_EQ(actual.restingOrderCount(), right.size());
+    for (std::size_t i = 0; i < right.size(); ++i) {
+        EXPECT_EQ(left[i].id, right[i].id);
+        EXPECT_EQ(left[i].side, right[i].side);
+        EXPECT_DOUBLE_EQ(left[i].price, right[i].price);
+        EXPECT_EQ(left[i].quantity, right[i].quantity);
+    }
+    if (left.empty()) {
+        EXPECT_FALSE(actual.bestBid().has_value());
+        EXPECT_FALSE(actual.bestAsk().has_value());
+    } else {
+        const auto firstBid = std::find_if(right.begin(), right.end(), [](const Order& x) {return x.side == Side::BUY;});
+        const auto firstAsk = std::find_if(right.begin(), right.end(), [](const Order& x) {return x.side == Side::SELL;});
+        EXPECT_EQ(actual.bestBid().has_value(), firstBid != right.end());
+        EXPECT_EQ(actual.bestAsk().has_value(), firstAsk != right.end());
+        if (firstBid != right.end()) EXPECT_DOUBLE_EQ(*actual.bestBid(), firstBid->price);
+        if (firstAsk != right.end()) EXPECT_DOUBLE_EQ(*actual.bestAsk(), firstAsk->price);
+        if (firstBid != right.end() && firstAsk != right.end()) EXPECT_LT(firstBid->price, firstAsk->price);
+    }
+}
+
+} // namespace
+
+TEST(OrderBookDifferential, SeededMixedCommandsMatchIndependentOracle) {
+    for (uint32_t seed : {7u, 42u, 99u, 2026u, 65535u}) {
+        SCOPED_TRACE(seed);
+        std::mt19937 rng(seed);
+        std::uniform_int_distribution<int> op(0, 9);
+        std::uniform_int_distribution<int> ticks(9900, 10100);
+        std::uniform_int_distribution<int> qty(1, 50);
+        OrderBook actual;
+        ReferenceBook oracle;
+        uint64_t nextId = 1;
+        for (int step = 0; step < 3000; ++step) {
+            SCOPED_TRACE(step);
+            const int choice = op(rng);
+            if (choice <= 6 || oracle.resting.empty()) {
+                const Order order{nextId++, (rng() % 2) ? Side::BUY : Side::SELL,
+                    ticks(rng) / 100.0, qty(rng), static_cast<uint64_t>(step)};
+                const auto got = actual.addOrder(order);
+                const auto expected = oracle.add(order);
+                ASSERT_EQ(got.size(), expected.size());
+                for (std::size_t i = 0; i < got.size(); ++i) {
+                    EXPECT_EQ(got[i].buy_order_id, expected[i].buy_order_id);
+                    EXPECT_EQ(got[i].sell_order_id, expected[i].sell_order_id);
+                    EXPECT_DOUBLE_EQ(got[i].price, expected[i].price);
+                    EXPECT_EQ(got[i].quantity, expected[i].quantity);
+                }
+            } else {
+                const uint64_t id = oracle.resting[rng() % oracle.resting.size()].id;
+                if (choice <= 8) {
+                    EXPECT_EQ(actual.cancelOrder(id), oracle.cancel(id));
+                } else {
+                    const int newQuantity = qty(rng);
+                    EXPECT_EQ(actual.reduceOrder(id, newQuantity), oracle.reduce(id, newQuantity));
+                }
+            }
+            compareBookStates(actual, oracle);
+        }
+    }
 }
