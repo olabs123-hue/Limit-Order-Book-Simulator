@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <string>
 #include <unistd.h>
+#include <sys/wait.h>
 
 namespace {
 struct TemporaryJournal {
@@ -101,4 +102,35 @@ TEST(JournalExecutor, ReopeningThenAppendingPreservesHistoricalOrderIds) {
     EXPECT_EQ(recovered.loggedCommands(),2u);
     recovered.execute(buy(3,9900,5));
     EXPECT_EQ(recovered.loggedCommands(),3u);
+}
+
+
+TEST(JournalExecutor, AbruptChildExitAfterFsyncIsRecoveredByFreshProcess) {
+    TemporaryJournal tmp;
+    const pid_t pid=::fork();
+    ASSERT_GE(pid,0);
+    if(pid==0) {
+        try {
+            loblog::JournaledOrderBook executor(tmp.path);
+            executor.execute(sell(10,10000,9));
+            // This deliberately simulates a terminated process immediately
+            // after the accepted append's fsync, before matching applies it.
+            executor.execute(buy(11,10000,5),true);
+            ::_exit(99); // should never reach
+        } catch (const std::runtime_error&) {
+            ::_exit(0); // no destructors or graceful application shutdown
+        } catch (...) {
+            ::_exit(98);
+        }
+    }
+    int status=0;
+    ASSERT_EQ(::waitpid(pid,&status,0),pid);
+    ASSERT_TRUE(WIFEXITED(status));
+    ASSERT_EQ(WEXITSTATUS(status),0);
+    loblog::JournaledOrderBook recovered(tmp.path);
+    EXPECT_EQ(recovered.loggedCommands(),2u);
+    const auto orders=recovered.book().restingOrders();
+    ASSERT_EQ(orders.size(),1u);
+    EXPECT_EQ(orders[0].id,10u);
+    EXPECT_EQ(orders[0].quantity,4);
 }
