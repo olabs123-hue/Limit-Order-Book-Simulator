@@ -32,6 +32,11 @@ public:
     // if the ID is absent or the requested quantity is not a strict reduction.
     bool reduceOrder(uint64_t order_id, int new_quantity);
 
+    // Amend a resting order. Decreases at the same price keep FIFO priority;
+    // price changes or size increases lose time priority and may execute.
+    // Returns generated trades. Throws on invalid quantities/prices or absent ID.
+    std::vector<Trade> amendOrder(uint64_t order_id, double new_price, int new_quantity);
+
     // Read-only views for market data and deterministic correctness tests.
     std::optional<double> bestBid() const;
     std::optional<double> bestAsk() const;
@@ -64,6 +69,7 @@ private:
     // IDs are unique for the lifetime of the book, even after fill or cancel.
     std::unordered_set<uint64_t> seen_order_ids_;
 
+    std::vector<Trade> routeValidatedOrder(Order incoming, int64_t price_ticks);
     std::vector<Trade> matchBuy(Order& incoming);
     std::vector<Trade> matchSell(Order& incoming);
 };
