@@ -57,6 +57,10 @@ The [CI-backed integrated workload benchmark](docs/INTEGRATED_BATCH_RESULTS.md) 
 
 The `executeBatchWithSequence(sequence, commands)` API provides a **single ordered writer stream** of stable, monotonic batch sequence numbers. Repeating the same sequence with the same commands returns the original matching results without appending or executing again, including after journal reopen and replay. Conflicting retries and gaps are rejected. See [the protocol, tests and limitations](docs/DURABLE_BATCH_RETRY_PROTOCOL.md). This is not arbitrary client request-ID deduplication, a network acknowledgement protocol or exactly-once external settlement; the caller must retain its sequence number, and matching receipts are reconstructed deterministically on restart.
 
+## Final pre-merge engineering review
+
+The [pre-merge audit and dependency checklist](docs/PRE_MERGE_ENGINEERING_AUDIT.md) distinguishes verified prototype behavior from outstanding production safeguards. The additional `integrated_trade_trace_audit_tests` compare **every generated trade's IDs, price and fill quantity** against a direct in-memory baseline over three deterministic seeded workloads (40 eight-command batches per seed), including repeated journal reopen and duplicate receipt checks. CI verifies these tests, but they do not demonstrate end-to-end exactly-once settlement or physical power-loss safety.
+
 ## Price representation
 
 The engine uses integer cent ticks for bid/ask price-level ordering and matching comparisons, avoiding floating-point values as keys in the core maps. To preserve the existing C++ demo and tests, incoming API prices remain `double` and are converted once to integer cents after strict finite/positive, 0.01-grid and range checks. This is a configurable product-specific limitation: instruments requiring fractional-cent ticks would need a different tick scale and API. No claim of general-purpose exchange price support is made.
