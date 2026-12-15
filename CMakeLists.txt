@@ -50,6 +50,10 @@ if(UNIX)
   target_link_libraries(journaled_batch_order_book_tests PRIVATE order_book GTest::gtest_main)
   gtest_discover_tests(journaled_batch_order_book_tests)
 
+  add_executable(batch_failure_matrix_tests tests/batch_failure_matrix_test.cpp)
+  target_link_libraries(batch_failure_matrix_tests PRIVATE order_book GTest::gtest_main)
+  gtest_discover_tests(batch_failure_matrix_tests)
+
   add_executable(committed_batch_journal_tests tests/committed_batch_journal_test.cpp)
   target_link_libraries(committed_batch_journal_tests PRIVATE order_book GTest::gtest_main)
   gtest_discover_tests(committed_batch_journal_tests)
