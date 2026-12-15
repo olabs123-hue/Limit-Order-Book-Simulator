@@ -39,8 +39,12 @@ The engine is single-writer and single-threaded, with integer-cent matching keys
 
 - **Correctness:** independent reference matching, deterministic replay, exact trade traces, interrupted-frame boundary tests, and restored batch receipts.
 - **Measured synthetic integrated workload:** 96 batches × eight commands per trial, three GitHub-hosted CI trials: **18.1K–22.3K commands/s** for the integrated journaling executor; approximately **261 µs median observed p50 per eight-command batch**. These results include clone preflight, framed append, `fsync` and matching, **not** network or exchange execution.
-- **Reproducibility:** [full integrated results](docs/INTEGRATED_BATCH_RESULTS.md), [preflight comparison](docs/PREFLIGHT_STATE_CLONE_BENCHMARK.md), [recovery protocol](docs/DURABLE_BATCH_RETRY_PROTOCOL.md), and [consolidated main CI](https://github.com/olabs123-hue/Limit-Order-Book-Simulator/actions/runs/49633593539).
+- **Reproducibility:** [full integrated results](docs/INTEGRATED_BATCH_RESULTS.md), [preflight comparison](docs/PREFLIGHT_STATE_CLONE_BENCHMARK.md), [recovery protocol](docs/DURABLE_BATCH_RETRY_PROTOCOL.md), and [verified post-demo main CI](https://github.com/olabs123-hue/Limit-Order-Book-Simulator/actions/runs/49635439690).
 - **Boundaries:** Educational prototype only; no authenticated network clients, downstream settlement, physical power-loss validation or production latency guarantee.
+
+## Technical walkthrough for code review
+
+For a guided five-minute walkthrough of matching, FIFO amendments, crash recovery, retry semantics and evidence-backed performance trade-offs, see [Engineering Walkthrough](docs/ENGINEERING_WALKTHROUGH.md). The demonstration and all eight CI jobs passed on [the post-demo merged `main` commit](https://github.com/olabs123-hue/Limit-Order-Book-Simulator/actions/runs/49635439690).
 
 ## Correctness hardening (merged implementation)
 
@@ -97,9 +101,9 @@ The [CI-backed integrated workload benchmark](docs/INTEGRATED_BATCH_RESULTS.md) 
 
 The `executeBatchWithSequence(sequence, commands)` API provides a **single ordered writer stream** of stable, monotonic batch sequence numbers. Repeating the same sequence with the same commands returns the original matching results without appending or executing again, including after journal reopen and replay. Conflicting retries and gaps are rejected. See [the protocol, tests and limitations](docs/DURABLE_BATCH_RETRY_PROTOCOL.md). This is not arbitrary client request-ID deduplication, a network acknowledgement protocol or exactly-once external settlement; the caller must retain its sequence number, and matching receipts are reconstructed deterministically on restart.
 
-## Final pre-merge engineering review
+## Historical pre-merge engineering review
 
-The [pre-merge audit and dependency checklist](docs/PRE_MERGE_ENGINEERING_AUDIT.md) distinguishes verified prototype behavior from outstanding production safeguards. The additional `integrated_trade_trace_audit_tests` compare **every generated trade's IDs, price and fill quantity** against a direct in-memory baseline over three deterministic seeded workloads (40 eight-command batches per seed), including repeated journal reopen and duplicate receipt checks. CI verifies these tests, but they do not demonstrate end-to-end exactly-once settlement or physical power-loss safety.
+The [historical pre-merge audit and dependency checklist](docs/PRE_MERGE_ENGINEERING_AUDIT.md) (written before PRs #1–#10 were merged) distinguishes verified prototype behavior from outstanding production safeguards. The additional `integrated_trade_trace_audit_tests` compare **every generated trade's IDs, price and fill quantity** against a direct in-memory baseline over three deterministic seeded workloads (40 eight-command batches per seed), including repeated journal reopen and duplicate receipt checks. CI verifies these tests, but they do not demonstrate end-to-end exactly-once settlement or physical power-loss safety.
 
 ## Price representation
 
