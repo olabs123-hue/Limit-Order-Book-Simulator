@@ -67,6 +67,10 @@ public:
     CommittedBatchJournal& operator=(const CommittedBatchJournal&)=delete;
     const std::vector<Command>& records() const { return commands_; }
     uint64_t committedBatches() const { return sequence_; }
+    const std::vector<Command>& batchAt(uint64_t sequence) const {
+        if(sequence==0 || sequence>sequence_) throw std::out_of_range("unknown batch sequence");
+        return batches_.at(static_cast<std::size_t>(sequence-1));
+    }
 
     void appendCommitted(const std::vector<Command>& commands) {
         if(poisoned_) throw std::runtime_error("journal requires recovery after failure");
@@ -80,7 +84,9 @@ public:
             const auto r=encode(command); // validate ALL commands before I/O
             payload.insert(payload.end(),r.begin(),r.end());
         }
+        std::vector<Command> staged(commands);
         commands_.reserve(commands_.size()+commands.size());
+        batches_.reserve(batches_.size()+1);
         const uint32_t crc=crc32(payload.data(),payload.size());
         const uint64_t seq=sequence_+1;
         const auto header=marker(kBegin,seq,static_cast<uint32_t>(commands.size()),crc);
@@ -95,7 +101,8 @@ public:
             poisoned_=true;
             throw;
         }
-        commands_.insert(commands_.end(),commands.begin(),commands.end());
+        commands_.insert(commands_.end(),staged.begin(),staged.end());
+        batches_.push_back(std::move(staged));
         sequence_=seq;
     }
 private:
@@ -131,6 +138,7 @@ private:
             decoded.reserve(n);
             for(uint32_t i=0;i<n;++i) decoded.push_back(decode(body.data()+i*kRecordSize));
             commands_.insert(commands_.end(),decoded.begin(),decoded.end());
+            batches_.push_back(std::move(decoded));
             sequence_=seq;
             offset=start+total;
         }
@@ -145,6 +153,7 @@ private:
     bool poisoned_=false;
     uint64_t sequence_=0;
     std::vector<Command> commands_;
+    std::vector<std::vector<Command>> batches_;
 };
 } // namespace framed
 } // namespace loblog
