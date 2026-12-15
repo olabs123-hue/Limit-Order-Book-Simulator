@@ -45,6 +45,10 @@ A separate POSIX-only `CommittedBatchJournal` uses explicit BEGIN and COMMIT rec
 
 **This is a correctness prototype, not a production low-latency batch engine.** The preflight clones live resting state and the lifetime ID registry for each batch (allocating O(resting orders + historic unique IDs) memory and copy work); there is no client acknowledgement contract or cross-service exactly-once settlement. Journal-only throughput benchmarks from prior phases must not be attributed to the integrated matching executor. An isolated [state-clone versus history-replay preflight microbenchmark](docs/PREFLIGHT_STATE_CLONE_BENCHMARK.md) documents a roughly 2.7× improvement in one synthetic configuration; it does **not** measure journal or production order latency.
 
+## Framed journal failure-boundary verification
+
+The [112-byte committed-batch interruption matrix](docs/BATCH_CRASH_MATRIX.md) tests every incomplete prefix of a two-command batch, verifies rollback to the previous complete frame and subsequent successful append, and rejects representative fully sized corrupted frames. It also tests cross-process cooperative writer exclusion. These deterministic file-manipulation tests are not physical power-failure simulations or client-level exactly-once guarantees.
+
 ## Price representation
 
 The engine uses integer cent ticks for bid/ask price-level ordering and matching comparisons, avoiding floating-point values as keys in the core maps. To preserve the existing C++ demo and tests, incoming API prices remain `double` and are converted once to integer cents after strict finite/positive, 0.01-grid and range checks. This is a configurable product-specific limitation: instruments requiring fractional-cent ticks would need a different tick scale and API. No claim of general-purpose exchange price support is made.
