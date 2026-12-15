@@ -31,3 +31,30 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: ctest --test-dir build-asan --output-on-failure
+
+  mixed-benchmark-evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure release benchmark
+        run: cmake -S . -B build-bench -DCMAKE_BUILD_TYPE=Release
+      - name: Compile benchmark
+        run: cmake --build build-bench --target lob_mixed_benchmark --parallel 2
+      - name: Collect three raw runs
+        shell: bash
+        run: |
+          mkdir -p benchmark-evidence
+          echo "commit=${GITHUB_SHA}" > benchmark-evidence/metadata.txt
+          uname -a >> benchmark-evidence/metadata.txt
+          lscpu >> benchmark-evidence/metadata.txt
+          c++ --version >> benchmark-evidence/metadata.txt
+          for run in 1 2 3; do
+            echo "RUN $run" | tee -a benchmark-evidence/mixed.txt
+            ./build-bench/lob_mixed_benchmark | tee -a benchmark-evidence/mixed.txt
+          done
+      - name: Upload benchmark evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: lob-mixed-benchmark-evidence
+          path: benchmark-evidence/
+          retention-days: 30
