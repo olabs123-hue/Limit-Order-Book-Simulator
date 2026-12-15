@@ -152,3 +152,14 @@ jobs:
           name: lob-integrated-batch-workload
           path: integrated-batch-evidence/
           retention-days: 30
+
+  durable-demo-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure demonstration
+        run: cmake -S . -B build-demo -DCMAKE_BUILD_TYPE=Release
+      - name: Compile executable
+        run: cmake --build build-demo --target lob_durable_batch_demo --parallel 2
+      - name: Run restart-and-retry smoke demo
+        run: ./build-demo/lob_durable_batch_demo

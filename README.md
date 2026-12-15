@@ -2,12 +2,52 @@
 
 A single-threaded C++17 price-time-priority limit order book matching engine and testbed. Not a production exchange, not a trading service, and not connected to an external market.
 
-## Correctness hardening (proposed in PR #1)
+## Quick start (Linux / macOS)
+
+Requires a C++17 compiler, CMake 3.14+ and network access during initial CMake configuration to download GoogleTest.
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure
+./build/lob_demo
+./build/lob_durable_batch_demo
+```
+
+`lob_demo` demonstrates in-memory order placement, cancellation and matching. `lob_durable_batch_demo` creates a **temporary POSIX journal**, commits two batches, matches a trade, reopens the log and verifies that resending an identical committed batch returns its recorded trade receipt without executing twice. The demo removes its temporary file after completion and does not connect to any real market. On Windows, the in-memory `lob_demo` is available; the POSIX journaling examples are not supported.
+
+## Architecture overview
+
+```mermaid
+flowchart TD
+    A["Batch commands + monotonic sequence"] --> B["Batch preflight: clone current book"]
+    B --> C{"All commands valid?"}
+    C -->|No| D["Reject without journal append"]
+    C -->|Yes| E["Version-2 framed journal: BEGIN / commands / COMMIT"]
+    E --> F["fsync once for full batch"]
+    F --> G["Apply to in-memory price/time matching engine"]
+    G --> H["Trade receipt and book state"]
+    E --> I["Recovery after restart"]
+    I --> J["Rebuild book and prior receipts"]
+    J --> K["Same-sequence retry: compare commands"]
+    K --> H
+```
+
+The engine is single-writer and single-threaded, with integer-cent matching keys, FIFO price levels and an average O(1) cancellation index. It has separate legacy per-command and experimental grouped journal APIs; the version-2 framed format is used by the integrated batch executor. [Architecture and test evidence](docs/PORTFOLIO_ARCHITECTURE.md).
+
+## Verified evidence at a glance
+
+- **Correctness:** independent reference matching, deterministic replay, exact trade traces, interrupted-frame boundary tests, and restored batch receipts.
+- **Measured synthetic integrated workload:** 96 batches × eight commands per trial, three GitHub-hosted CI trials: **18.1K–22.3K commands/s** for the integrated journaling executor; approximately **261 µs median observed p50 per eight-command batch**. These results include clone preflight, framed append, `fsync` and matching, **not** network or exchange execution.
+- **Reproducibility:** [full integrated results](docs/INTEGRATED_BATCH_RESULTS.md), [preflight comparison](docs/PREFLIGHT_STATE_CLONE_BENCHMARK.md), [recovery protocol](docs/DURABLE_BATCH_RETRY_PROTOCOL.md), and [consolidated main CI](https://github.com/olabs123-hue/Limit-Order-Book-Simulator/actions/runs/49633593539).
+- **Boundaries:** Educational prototype only; no authenticated network clients, downstream settlement, physical power-loss validation or production latency guarantee.
+
+## Correctness hardening (merged implementation)
 
 - Reject invalid order sides, non-positive quantities, non-finite/non-positive prices, and reused IDs before processing an incoming order. IDs are unique for the lifetime of a book, including after fill and cancellation.
 - `reduceOrder(id, new_quantity)` permits a strictly positive decrease without losing FIFO priority. `amendOrder(id, price, quantity)` retains time priority on same-price decreases or no-op amendments; increases or price changes lose that priority, remove the old resting order, and may execute against the opposite side. Unknown orders or invalid replacements are rejected before state mutation. Allocation failures are not transactionally rolled back.
 - `bestBid()`, `bestAsk()`, and `restingOrders()` provide read-only snapshots for inspection and testing; the snapshots allocate and are not part of the benchmarked hot path.
-- A deliberately simple independent reference matcher checks trade IDs, prices, quantities, FIFO ordering, remaining orders, and top-of-book results under five deterministic 3,000-command mixed-operation sequences. An additional four seeded 2,500-command suites exercise full order amendments against the independent oracle, including repricing and priority loss. GitHub Actions also runs ASan/UBSan when this PR is merged.
+- A deliberately simple independent reference matcher checks trade IDs, prices, quantities, FIFO ordering, remaining orders, and top-of-book results under five deterministic 3,000-command mixed-operation sequences. An additional four seeded 2,500-command suites exercise full order amendments against the independent oracle, including repricing and priority loss. GitHub Actions runs ASan/UBSan on the consolidated main branch.
 
 **Limitations:** Prices enter the legacy public API as `double`, but are validated on a 0.01 grid and represented as `int64_t` cents inside the price-level maps; trade and snapshot APIs still expose decimal `double` values. Prices must be finite, positive, on-grid and within the exact integer-conversion bound. Fully integer-typed external commands remain future work. The code is not thread-safe. `addOrder` allocates for trades and resting orders, and the lifetime ID set grows with the number of accepted commands. No guarantee of strong exception safety under allocator failures is made. This is not order-gateway validation, risk management, or a durable matching engine.
 
@@ -15,7 +55,7 @@ A single-threaded C++17 price-time-priority limit order book matching engine and
 
 The test suite deterministically regenerates a 5,000-command synthetic sequence (submit, cancel, reduce, amend), executes it five times against fresh matching engines and compares canonical trade-event and final-book digests. The reproducibility check is **in-memory replay of a generated command sequence**, not an append-only durable journal, restart recovery, or live-exchange replay. The test encodes rejected amendments of stale IDs as a deterministic outcome.
 
-## Experimental POSIX append-only command journal (separate feature branch)
+## Experimental POSIX append-only command journal (included in main)
 
 `durable_command_log.h` implements a small **POSIX-only** record file with an explicit 32-byte little-endian format, version marker, CRC32 per record and `fsync` after each command append. Reopening validates the complete-record checksums and repairs a truncated trailing record; complete-record corruption causes recovery to fail rather than silently skipping data. `tests/durable_command_log_test.cpp` exercises reopen and replay, torn-tail handling, corruption detection, and invalid-command rejection. Run CMake/CTest on Linux or macOS.
 
@@ -27,7 +67,7 @@ The optional POSIX `lob_journal_benchmark` compares **the same 1,200 synthetic c
 
 **Interpretation:** These are small, sequential, single-process synthetic trials, not exchange traffic, market-data feed benchmarks, end-to-end order acknowledgement latency, or trading service-level objectives. The modes also differ by command validation overhead, so the difference cannot be attributed to `fsync` alone. In-memory timing excludes the constructor and replay; journaled timing excludes construction and post-run recovery. The initial three-trial GitHub-hosted CI benchmark completed successfully; see [the raw-source-backed report](docs/JOURNAL_BENCHMARK_REPORT.md). Its results apply to this small, synthetic workload and are not production performance or durable trading-platform throughput. The journaled executor now performs average O(1) order-lookup validation using the existing cancellation index instead of allocating a full order-book snapshot on every cancel/amend.
 
-## Experimental group-fsync journal (stacked feature branch)
+## Experimental group-fsync journal (included in main)
 
 `Journal::appendBatch` encodes and validates every record before writing, then appends up to 4,096 fixed-width commands and executes **one `fsync`** for the group. If an I/O error occurs, the journal fails closed until reopen. This is a **low-level storage experiment**, not an integrated matching-engine batch API: a caller must not apply or acknowledge commands before the method returns. It does **not** provide atomic group commit, transaction isolation, durable group markers, or exactly-once external effects. After an unclean shutdown, a partly written group could leave a valid sequence of complete commands and a truncated final record; the existing journal recovery rules apply.
 
@@ -37,7 +77,7 @@ The optional POSIX `lob_journal_benchmark` compares **the same 1,200 synthetic c
 
 A separate POSIX-only `CommittedBatchJournal` uses explicit BEGIN and COMMIT records around checksummed commands, an exclusive advisory writer lock, and one `fsync` per fully written batch. Recovery accepts only fully framed, CRC-validated batches and discards an incomplete terminal batch; corruption in a fully sized frame fails closed. See [the full format and recovery specification](docs/COMMITTED_BATCH_FORMAT.md).
 
-**This is not yet integrated with order matching or client acknowledgements.** A persisted fully formed batch may be recovered even if an interruption prevented the original caller receiving an `fsync` result. The previously published group-throughput numbers are for a different, non-framed journal format and must not be attributed to this implementation.
+**The low-level framed journal alone does not process orders or communicate client acknowledgements; the separate integrated executor below connects it to matching.** A persisted fully formed batch may be recovered even if an interruption prevented the original caller receiving an `fsync` result. The previously published group-throughput numbers are for a different, non-framed journal format and must not be attributed to this implementation.
 
 ## Integrated framed-batch executor (experimental)
 
@@ -87,7 +127,7 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-22 GoogleTest tests cover crossing and non-crossing orders, trade price at the resting
+The GoogleTest suite covers crossing and non-crossing orders, trade price at the resting
 order's price, partial fills on both sides, price priority, FIFO time priority within a level,
 cancellation, pruning of empty price levels, and randomized invariants. CI runs them on every push.
 
@@ -95,7 +135,7 @@ cancellation, pruning of empty price levels, and randomized invariants. CI runs 
 
 Build with CMake, then run `./build/lob_mixed_benchmark` (or the equivalent executable path on Windows). This seeded **100,000-command synthetic** workload comprises approximately 60% submissions, 30% cancellation attempts and 10% size-reduction attempts. It reports per-operation p50, p99, p99.9 and max latencies, hit/miss counts, and total wall throughput including random-number generation and timing overhead. Candidate cancellations and reductions intentionally sample historical IDs, including IDs that may already be filled or cancelled.
 
-Results depend on CPU, compiler, process scheduling and the state produced by this seed. There is no validated performance result for this new benchmark yet; do not put a number on a CV until the run and methodology have been checked.
+Results depend on CPU, compiler, process scheduling and the state produced by this seed. This mixed-workload benchmark is captured by the CI artifact job; inspect its own raw output before citing any performance number.
 
 ## Benchmark results
 
