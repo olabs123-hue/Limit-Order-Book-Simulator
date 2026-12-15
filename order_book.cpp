@@ -40,6 +40,10 @@ std::vector<Trade> OrderBook::addOrder(Order order) {
         throw std::invalid_argument("order ID already used");
     }
 
+    return routeValidatedOrder(order, price_ticks);
+}
+
+std::vector<Trade> OrderBook::routeValidatedOrder(Order order, int64_t price_ticks) {
     std::vector<Trade> trades;
 
     if (order.side == Side::BUY) {
@@ -183,6 +187,26 @@ void OrderBook::printBook() const {
 
 // A quantity reduction does not alter price-time priority. A size increase
 // would require a new queue position and is intentionally not supported.
+std::vector<Trade> OrderBook::amendOrder(uint64_t order_id, double new_price, int new_quantity) {
+    // Validate before changing the resting book, including tick-grid checks.
+    const int64_t new_ticks = toTicks(new_price);
+    if (new_quantity <= 0) throw std::invalid_argument("quantity must be positive");
+    const auto found = order_index_.find(order_id);
+    if (found == order_index_.end()) throw std::invalid_argument("order is not resting");
+    const Order current = *found->second.it;
+    if (new_ticks == found->second.price_ticks && new_quantity <= current.quantity) {
+        found->second.it->quantity = new_quantity;
+        return {}; // same price, non-increase: retain position
+    }
+    // Re-prioritize increases/price changes: remove old resting order, then
+    // run the replacement through regular crossing and FIFO insertion.
+    // This is a single-threaded prototype; allocator exceptions during
+    // matching do not provide rollback/strong exception guarantees.
+    cancelOrder(order_id);
+    Order updated{order_id, current.side, fromTicks(new_ticks), new_quantity, current.timestamp};
+    return routeValidatedOrder(updated, new_ticks);
+}
+
 bool OrderBook::reduceOrder(uint64_t order_id, int new_quantity) {
     auto it = order_index_.find(order_id);
     if (it == order_index_.end() || new_quantity <= 0 || new_quantity >= it->second.it->quantity) {
