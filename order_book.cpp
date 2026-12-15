@@ -2,6 +2,28 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <cstdint>
+#include <limits>
+
+namespace {
+constexpr double kTickScale = 100.0;
+constexpr double kMaxExactTicks = 9007199254740991.0; // 2^53 - 1
+
+int64_t toTicks(double price) {
+    if (!std::isfinite(price) || price <= 0.0 || price * kTickScale > kMaxExactTicks) {
+        throw std::invalid_argument("price outside supported positive tick range");
+    }
+    const double scaled = price * kTickScale;
+    const double nearest = std::round(scaled);
+    // Allow normal binary floating-point rounding but reject fractional ticks.
+    if (std::fabs(scaled - nearest) > 1e-7) {
+        throw std::invalid_argument("price must be a multiple of 0.01");
+    }
+    return static_cast<int64_t>(nearest);
+}
+
+double fromTicks(int64_t ticks) { return static_cast<double>(ticks) / kTickScale; }
+} // namespace
 
 std::vector<Trade> OrderBook::addOrder(Order order) {
     // Validate before any matching or mutation: malformed orders must not
@@ -9,9 +31,8 @@ std::vector<Trade> OrderBook::addOrder(Order order) {
     if (order.side != Side::BUY && order.side != Side::SELL) {
         throw std::invalid_argument("invalid order side");
     }
-    if (!std::isfinite(order.price) || order.price <= 0.0) {
-        throw std::invalid_argument("price must be finite and positive");
-    }
+    const int64_t price_ticks = toTicks(order.price);
+    order.price = fromTicks(price_ticks); // canonical API representation
     if (order.quantity <= 0) {
         throw std::invalid_argument("quantity must be positive");
     }
@@ -30,15 +51,15 @@ std::vector<Trade> OrderBook::addOrder(Order order) {
     // If quantity remains after matching, rest the order in the book.
     if (order.quantity > 0) {
         if (order.side == Side::BUY) {
-            auto& dq = buy_levels_[order.price];
+            auto& dq = buy_levels_[price_ticks];
             dq.push_back(order);
             auto it = std::prev(dq.end());
-            order_index_[order.id] = {Side::BUY, order.price, it};
+            order_index_[order.id] = {Side::BUY, price_ticks, it};
         } else {
-            auto& dq = sell_levels_[order.price];
+            auto& dq = sell_levels_[price_ticks];
             dq.push_back(order);
             auto it = std::prev(dq.end());
-            order_index_[order.id] = {Side::SELL, order.price, it};
+            order_index_[order.id] = {Side::SELL, price_ticks, it};
         }
     }
 
@@ -51,9 +72,10 @@ std::vector<Trade> OrderBook::matchBuy(Order& incoming) {
     // Walk the sell side from lowest price upward, while incoming buy
     // price is >= the best ask (i.e. a match is possible), and while
     // the incoming order still has quantity left to fill.
+    const int64_t incoming_ticks = toTicks(incoming.price);
     auto level_it = sell_levels_.begin();
     while (incoming.quantity > 0 && level_it != sell_levels_.end()
-           && incoming.price >= level_it->first) {
+           && incoming_ticks >= level_it->first) {
 
         auto& orders_at_level = level_it->second;
 
@@ -85,9 +107,10 @@ std::vector<Trade> OrderBook::matchBuy(Order& incoming) {
 std::vector<Trade> OrderBook::matchSell(Order& incoming) {
     std::vector<Trade> trades;
 
+    const int64_t incoming_ticks = toTicks(incoming.price);
     auto level_it = buy_levels_.begin();
     while (incoming.quantity > 0 && level_it != buy_levels_.end()
-           && incoming.price <= level_it->first) {
+           && incoming_ticks <= level_it->first) {
 
         auto& orders_at_level = level_it->second;
 
@@ -125,13 +148,13 @@ bool OrderBook::cancelOrder(uint64_t order_id) {
     const OrderLocation& loc = found->second;
 
     if (loc.side == Side::BUY) {
-        auto level_it = buy_levels_.find(loc.price);
+        auto level_it = buy_levels_.find(loc.price_ticks);
         level_it->second.erase(loc.it);
         if (level_it->second.empty()) {
             buy_levels_.erase(level_it);
         }
     } else {
-        auto level_it = sell_levels_.find(loc.price);
+        auto level_it = sell_levels_.find(loc.price_ticks);
         level_it->second.erase(loc.it);
         if (level_it->second.empty()) {
             sell_levels_.erase(level_it);
@@ -147,13 +170,13 @@ void OrderBook::printBook() const {
     for (auto it = sell_levels_.rbegin(); it != sell_levels_.rend(); ++it) {
         int total = 0;
         for (auto& o : it->second) total += o.quantity;
-        std::cout << "  " << it->first << " x " << total << "\n";
+        std::cout << "  " << fromTicks(it->first) << " x " << total << "\n";
     }
     std::cout << "----- BUY (bids) -----\n";
     for (auto& [price, orders] : buy_levels_) {
         int total = 0;
         for (auto& o : orders) total += o.quantity;
-        std::cout << "  " << price << " x " << total << "\n";
+        std::cout << "  " << fromTicks(price) << " x " << total << "\n";
     }
     std::cout << "------------------------\n";
 }
@@ -171,12 +194,12 @@ bool OrderBook::reduceOrder(uint64_t order_id, int new_quantity) {
 
 std::optional<double> OrderBook::bestBid() const {
     if (buy_levels_.empty()) return std::nullopt;
-    return buy_levels_.begin()->first;
+    return fromTicks(buy_levels_.begin()->first);
 }
 
 std::optional<double> OrderBook::bestAsk() const {
     if (sell_levels_.empty()) return std::nullopt;
-    return sell_levels_.begin()->first;
+    return fromTicks(sell_levels_.begin()->first);
 }
 
 std::vector<Order> OrderBook::restingOrders() const {
