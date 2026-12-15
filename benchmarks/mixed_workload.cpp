@@ -30,7 +30,7 @@ struct Samples {
                   << " p50_ns=" << percentile(50, 100)
                   << " p99_ns=" << percentile(99, 100)
                   << " p99_9_ns=" << percentile(999, 1000)
-                  << " max_ns=" << ns.back() << '\\n';
+                  << " max_ns=" << ns.back() << '\n';
     }
 };
 
@@ -69,10 +69,10 @@ int main() {
         }
     }
     const double seconds = std::chrono::duration<double>(Clock::now() - fullStart).count();
-    std::cout << "Synthetic mixed workload, seed=20261215, single-thread, 100000 operations\\n";
-    std::cout << "Overall wall throughput including RNG/timing overhead: " << operations / seconds << " ops/s\\n";
+    std::cout << "Synthetic mixed workload, seed=20261215, single-thread, 100000 operations\n";
+    std::cout << "Overall wall throughput including RNG/timing overhead: " << operations / seconds << " ops/s\n";
     adds.report("submit");
     cancels.report("cancel");
     reductions.report("reduce");
-    std::cout << "Final resting orders: " << book.restingOrderCount() << '\\n';
+    std::cout << "Final resting orders: " << book.restingOrderCount() << '\n';
 }
