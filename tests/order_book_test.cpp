@@ -705,3 +705,53 @@ TEST(OrderBookReplay, RepeatedMixedCommandLogRebuildsIdenticalTradesAndBook) {
         }
     }
 }
+
+
+// ---------------------------------------------------------------- full price/quantity amendments
+
+TEST(OrderBookAmend, IncreasingQuantityAtSamePriceLosesFIFOPosition) {
+    OrderBook book;
+    book.addOrder(makeOrder(1, Side::SELL, 100.00, 4));
+    book.addOrder(makeOrder(2, Side::SELL, 100.00, 6));
+    EXPECT_TRUE(book.amendOrder(1, 100.00, 10).empty());
+    const auto trades = book.addOrder(makeOrder(3, Side::BUY, 100.00, 9));
+    ASSERT_EQ(trades.size(), 2u);
+    EXPECT_EQ(trades[0].sell_order_id, 2u);
+    EXPECT_EQ(trades[0].quantity, 6);
+    EXPECT_EQ(trades[1].sell_order_id, 1u);
+    EXPECT_EQ(trades[1].quantity, 3);
+    EXPECT_EQ(book.restingOrderCount(), 1u);
+}
+
+TEST(OrderBookAmend, PriceChangeLosesPositionAndCanImmediatelyTrade) {
+    OrderBook book;
+    book.addOrder(makeOrder(1, Side::BUY, 99.00, 8));
+    book.addOrder(makeOrder(2, Side::BUY, 99.00, 8));
+    book.addOrder(makeOrder(3, Side::SELL, 101.00, 5));
+    EXPECT_TRUE(book.amendOrder(1, 99.01, 8).empty());
+    ASSERT_TRUE(book.bestBid().has_value());
+    EXPECT_DOUBLE_EQ(*book.bestBid(), 99.01);
+    const auto trades = book.amendOrder(1, 101.00, 8);
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].buy_order_id, 1u);
+    EXPECT_EQ(trades[0].sell_order_id, 3u);
+    EXPECT_DOUBLE_EQ(trades[0].price, 101.00);
+    EXPECT_EQ(trades[0].quantity, 5);
+    const auto snapshot = book.restingOrders();
+    ASSERT_EQ(snapshot.size(), 2u);
+    EXPECT_EQ(snapshot[0].id, 1u);
+    EXPECT_EQ(snapshot[0].quantity, 3);
+    EXPECT_EQ(snapshot[1].id, 2u);
+}
+
+TEST(OrderBookAmend, InvalidAmendmentsLeaveOrderIntact) {
+    OrderBook book;
+    book.addOrder(makeOrder(1, Side::SELL, 100.00, 10));
+    EXPECT_THROW(book.amendOrder(1, 100.005, 5), std::invalid_argument);
+    EXPECT_THROW(book.amendOrder(1, 100.00, 0), std::invalid_argument);
+    EXPECT_THROW(book.amendOrder(44, 100.00, 5), std::invalid_argument);
+    EXPECT_TRUE(book.amendOrder(1, 100.00, 10).empty()); // no change
+    auto trades = book.addOrder(makeOrder(2, Side::BUY, 100.00, 10));
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].quantity, 10);
+}
