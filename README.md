@@ -39,6 +39,12 @@ A separate POSIX-only `CommittedBatchJournal` uses explicit BEGIN and COMMIT rec
 
 **This is not yet integrated with order matching or client acknowledgements.** A persisted fully formed batch may be recovered even if an interruption prevented the original caller receiving an `fsync` result. The previously published group-throughput numbers are for a different, non-framed journal format and must not be attributed to this implementation.
 
+## Integrated framed-batch executor (experimental)
+
+`journaled_batch_order_book.h` integrates the separate version-2 framed journal with order matching: it preflights every command in a proposed batch against a replayed temporary book, writes and synchronizes the complete framed batch, and **only then** applies the commands to the active matching engine. On an uncertain write or processing error it refuses further commands until reopening and replaying fully committed batches. Tests cover rejected late commands, state reconstruction and a process exit after `fsync`. See [full executor design and limitations](docs/INTEGRATED_BATCH_EXECUTOR.md).
+
+**This is a correctness prototype, not a production low-latency batch engine.** The preflight replays all previous commands for each batch (O(history) overhead); there is no client acknowledgement contract or cross-service exactly-once settlement. Journal-only throughput benchmarks from prior phases must not be attributed to the integrated matching executor.
+
 ## Price representation
 
 The engine uses integer cent ticks for bid/ask price-level ordering and matching comparisons, avoiding floating-point values as keys in the core maps. To preserve the existing C++ demo and tests, incoming API prices remain `double` and are converted once to integer cents after strict finite/positive, 0.01-grid and range checks. This is a configurable product-specific limitation: instruments requiring fractional-cent ticks would need a different tick scale and API. No claim of general-purpose exchange price support is made.
