@@ -131,3 +131,45 @@ TEST(JournaledBatch, AbruptChildExitAfterFsyncReplaysCommittedBatch) {
     ASSERT_EQ(recovered.book().restingOrders().size(),1u);
     EXPECT_EQ(recovered.book().restingOrders()[0].quantity,4);
 }
+
+
+TEST(JournaledBatch, ClonePreflightPreservesOriginalOnInvalidLateAmend) {
+    TemporaryLog path;
+    loblog::framed::JournaledBatchOrderBook engine(path.path);
+    engine.executeBatch({submit(1,1,10000,8),submit(2,1,10000,5)});
+    const auto before=engine.book().restingOrders();
+    ASSERT_EQ(before.size(),2u);
+    EXPECT_THROW(engine.executeBatch({
+        {loblog::Kind::Reduce,1,0,0,3},
+        {loblog::Kind::Amend,2,0,10001,0}
+    }),std::invalid_argument);
+    EXPECT_EQ(engine.loggedCommands(),2u);
+    EXPECT_EQ(engine.committedBatches(),1u);
+    sameState(engine.book().restingOrders(),before);
+    EXPECT_FALSE(engine.requiresRestart());
+
+    // Valid next batch still follows original FIFO and remaining quantity.
+    const auto fills=engine.executeBatch({submit(3,0,10000,10)});
+    ASSERT_EQ(fills.size(),2u);
+    EXPECT_EQ(fills[0].sell_order_id,1u);
+    EXPECT_EQ(fills[0].quantity,8);
+    EXPECT_EQ(fills[1].sell_order_id,2u);
+    EXPECT_EQ(fills[1].quantity,2);
+}
+
+TEST(JournaledBatch, PreflightAfterLongHistoryPreservesLifetimeIdUniqueness) {
+    TemporaryLog path;
+    loblog::framed::JournaledBatchOrderBook engine(path.path);
+    for(uint64_t id=1;id<=100;++id) {
+        engine.executeBatch({
+            submit(id,0,9900,2),
+            {loblog::Kind::Cancel,id,0,0,0}
+        });
+    }
+    EXPECT_EQ(engine.loggedCommands(),200u);
+    EXPECT_EQ(engine.book().restingOrderCount(),0u);
+    EXPECT_THROW(engine.executeBatch({submit(1,0,9900,2)}),std::invalid_argument);
+    EXPECT_EQ(engine.loggedCommands(),200u);
+    engine.executeBatch({submit(101,1,10100,7)});
+    EXPECT_EQ(engine.book().restingQuantity(101).value(),7);
+}
