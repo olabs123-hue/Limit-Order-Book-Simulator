@@ -69,11 +69,9 @@ private:
             if (seen_.count(cmd.id)) throw std::invalid_argument("duplicate order id");
             return;
         }
-        const auto orders=book_.restingOrders();
-        const auto it=std::find_if(orders.begin(),orders.end(),
-            [&](const Order& o){return o.id==cmd.id;});
-        if(it==orders.end()) throw std::invalid_argument("order is not resting");
-        if (cmd.kind==Kind::Reduce && cmd.quantity>=it->quantity)
+        const auto quantity=book_.restingQuantity(cmd.id);
+        if(!quantity) throw std::invalid_argument("order is not resting");
+        if (cmd.kind==Kind::Reduce && cmd.quantity>=*quantity)
             throw std::invalid_argument("reduce quantity must be smaller");
     }
 
