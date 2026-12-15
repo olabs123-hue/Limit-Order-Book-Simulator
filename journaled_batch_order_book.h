@@ -23,9 +23,45 @@ namespace framed {
 
 class JournaledBatchOrderBook {
 public:
+    struct Receipt {
+        uint64_t batch_sequence;
+        bool duplicate;
+        std::vector<Trade> trades;
+    };
     explicit JournaledBatchOrderBook(const std::string& path) : journal_(path) {
-        for (const auto& cmd : journal_.records()) apply(book_,seen_,cmd);
+        for (uint64_t seq=1;seq<=journal_.committedBatches();++seq) {
+            std::vector<Trade> trades;
+            for (const auto& cmd : journal_.batchAt(seq)) {
+                auto fills=apply(book_,seen_,cmd);
+                trades.insert(trades.end(),fills.begin(),fills.end());
+            }
+            receipts_.push_back(std::move(trades));
+        }
     }
+    // Ordered client retry protocol: sequence 1,2,... is a single writer's
+    // durable request identity. Retries must have byte-identical commands.
+    // A same-sequence retry returns reconstructed trade outcomes without
+    // writing or matching again; gaps and conflicts are rejected.
+    Receipt executeBatchWithSequence(uint64_t sequence,
+                                     const std::vector<Command>& batch,
+                                     bool simulate_crash_after_commit=false) {
+        if (poisoned_) throw std::runtime_error("restart/replay required");
+        if (sequence==0) throw std::invalid_argument("batch sequence starts at 1");
+        if (sequence<=journal_.committedBatches()) {
+            const auto& stored=journal_.batchAt(sequence);
+            if (batch.size()!=stored.size())
+                throw std::invalid_argument("conflicting batch retry");
+            for (std::size_t i=0;i<batch.size();++i) {
+                if(encode(batch[i])!=encode(stored[i]))
+                    throw std::invalid_argument("conflicting batch retry");
+            }
+            return {sequence,true,receipts_.at(static_cast<std::size_t>(sequence-1))};
+        }
+        if (sequence!=journal_.committedBatches()+1)
+            throw std::invalid_argument("batch sequence gap");
+        return {sequence,false,executeBatch(batch,simulate_crash_after_commit)};
+    }
+
     // Simulated process interruption exactly AFTER the journal's fsync, before
     // any command is applied. It is not a physical power-failure simulation.
     std::vector<Trade> executeBatch(const std::vector<Command>& batch,
@@ -42,6 +78,7 @@ public:
         for (const auto& cmd : batch)
             apply(preview,previewSeen,cmd);
 
+        receipts_.reserve(receipts_.size()+1); // before the persistence boundary
         try {
             journal_.appendCommitted(batch); // one fsync for complete frame
         } catch (...) {
@@ -59,6 +96,7 @@ public:
                 auto fills=apply(book_,seen_,cmd);
                 trades.insert(trades.end(),fills.begin(),fills.end());
             }
+            receipts_.push_back(trades);
         } catch(...) {
             poisoned_=true; // never append another batch to an uncertain state
             throw;
@@ -110,6 +148,7 @@ private:
     CommittedBatchJournal journal_;
     OrderBook book_;
     std::unordered_set<uint64_t> seen_;
+    std::vector<std::vector<Trade>> receipts_;
     bool poisoned_=false;
 };
 } // namespace framed

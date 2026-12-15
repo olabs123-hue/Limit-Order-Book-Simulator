@@ -53,6 +53,10 @@ The [112-byte committed-batch interruption matrix](docs/BATCH_CRASH_MATRIX.md) t
 
 The [CI-backed integrated workload benchmark](docs/INTEGRATED_BATCH_RESULTS.md) compares direct in-memory matching to the full framed `JournaledBatchOrderBook` path (preflight, append, one `fsync` per batch and matching) using 96 batches of eight synthetic submit/cancel/reduce/amend commands. Both modes produced 192 trades and 864 filled units, with empty final books. Across three short GitHub-hosted trials, integrated journal throughput ranged from approximately **18.1K to 22.3K commands/s**; the in-memory comparator ranged from about **12.5M to 16.2M commands/s**. These are *small synthetic comparison measurements*, not exchange throughput or guaranteed production latency. Recovery was checked outside the timed section.
 
+## Durable ordered-batch retry receipts (experimental)
+
+The `executeBatchWithSequence(sequence, commands)` API provides a **single ordered writer stream** of stable, monotonic batch sequence numbers. Repeating the same sequence with the same commands returns the original matching results without appending or executing again, including after journal reopen and replay. Conflicting retries and gaps are rejected. See [the protocol, tests and limitations](docs/DURABLE_BATCH_RETRY_PROTOCOL.md). This is not arbitrary client request-ID deduplication, a network acknowledgement protocol or exactly-once external settlement; the caller must retain its sequence number, and matching receipts are reconstructed deterministically on restart.
+
 ## Price representation
 
 The engine uses integer cent ticks for bid/ask price-level ordering and matching comparisons, avoiding floating-point values as keys in the core maps. To preserve the existing C++ demo and tests, incoming API prices remain `double` and are converted once to integer cents after strict finite/positive, 0.01-grid and range checks. This is a configurable product-specific limitation: instruments requiring fractional-cent ticks would need a different tick scale and API. No claim of general-purpose exchange price support is made.
