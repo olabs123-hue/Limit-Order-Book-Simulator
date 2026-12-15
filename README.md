@@ -1,10 +1,27 @@
 # Limit Order Book Simulator
 
-A price-time priority limit order book matching engine in C++.
+A single-threaded C++17 price-time-priority limit order book matching engine and testbed. Not a production exchange, not a trading service, and not connected to an external market.
+
+## Correctness hardening (proposed in PR #1)
+
+- Reject invalid order sides, non-positive quantities, non-finite/non-positive prices, and reused IDs before processing an incoming order. IDs are unique for the lifetime of a book, including after fill and cancellation.
+- `reduceOrder(id, new_quantity)` permits a strictly positive decrease without losing FIFO priority. `amendOrder(id, price, quantity)` retains time priority on same-price decreases or no-op amendments; increases or price changes lose that priority, remove the old resting order, and may execute against the opposite side. Unknown orders or invalid replacements are rejected before state mutation. Allocation failures are not transactionally rolled back.
+- `bestBid()`, `bestAsk()`, and `restingOrders()` provide read-only snapshots for inspection and testing; the snapshots allocate and are not part of the benchmarked hot path.
+- A deliberately simple independent reference matcher checks trade IDs, prices, quantities, FIFO ordering, remaining orders, and top-of-book results under five deterministic 3,000-command mixed-operation sequences. An additional four seeded 2,500-command suites exercise full order amendments against the independent oracle, including repricing and priority loss. GitHub Actions also runs ASan/UBSan when this PR is merged.
+
+**Limitations:** Prices enter the legacy public API as `double`, but are validated on a 0.01 grid and represented as `int64_t` cents inside the price-level maps; trade and snapshot APIs still expose decimal `double` values. Prices must be finite, positive, on-grid and within the exact integer-conversion bound. Fully integer-typed external commands remain future work. The code is not thread-safe. `addOrder` allocates for trades and resting orders, and the lifetime ID set grows with the number of accepted commands. No guarantee of strong exception safety under allocator failures is made. This is not order-gateway validation, risk management, or a durable matching engine.
+
+## Deterministic replay evidence
+
+The test suite deterministically regenerates a 5,000-command synthetic sequence (submit, cancel, reduce, amend), executes it five times against fresh matching engines and compares canonical trade-event and final-book digests. The reproducibility check is **in-memory replay of a generated command sequence**, not an append-only durable journal, restart recovery, or live-exchange replay. The test encodes rejected amendments of stale IDs as a deterministic outcome.
+
+## Price representation
+
+The engine uses integer cent ticks for bid/ask price-level ordering and matching comparisons, avoiding floating-point values as keys in the core maps. To preserve the existing C++ demo and tests, incoming API prices remain `double` and are converted once to integer cents after strict finite/positive, 0.01-grid and range checks. This is a configurable product-specific limitation: instruments requiring fractional-cent ticks would need a different tick scale and API. No claim of general-purpose exchange price support is made.
 
 ## Design
-- `buy_levels_`: `std::map<double, std::list<Order>, std::greater<double>>` — sorted descending (best bid first). O(log N) insertion of a new price level.
-- `sell_levels_`: `std::map<double, std::list<Order>>` — sorted ascending (best ask first).
+- `buy_levels_`: `std::map<int64_t, std::list<Order>, std::greater<int64_t>>` — sorted descending (best bid first). O(log N) insertion of a new price level.
+- `sell_levels_`: `std::map<int64_t, std::list<Order>>` — sorted ascending (best ask first).
 - `order_index_`: `std::unordered_map<order_id, iterator>` — enables O(1) average-case order cancellation by holding a direct iterator into the resting order's position in its price level's list.
 - Empty price levels are erased after fills and cancels.
 
@@ -28,7 +45,16 @@ ctest --test-dir build --output-on-failure
 order's price, partial fills on both sides, price priority, FIFO time priority within a level,
 cancellation, pruning of empty price levels, and randomized invariants. CI runs them on every push.
 
+## Mixed-operation benchmark (new)
+
+Build with CMake, then run `./build/lob_mixed_benchmark` (or the equivalent executable path on Windows). This seeded **100,000-command synthetic** workload comprises approximately 60% submissions, 30% cancellation attempts and 10% size-reduction attempts. It reports per-operation p50, p99, p99.9 and max latencies, hit/miss counts, and total wall throughput including random-number generation and timing overhead. Candidate cancellations and reductions intentionally sample historical IDs, including IDs that may already be filled or cancelled.
+
+Results depend on CPU, compiler, process scheduling and the state produced by this seed. There is no validated performance result for this new benchmark yet; do not put a number on a CV until the run and methodology have been checked.
+
 ## Benchmark results
+
+**Historical baseline only:** These measurements predate PR #1's validation, ID-tracking, oracle and new APIs. Do not reuse them as performance measurements of the hardened branch without rerunning `lob_benchmark` under comparable conditions. The 1M-order benchmark measures only order additions and does not cover cancellation, reductions, network or replay latency.
+
 1,000,000 random orders, single thread, `g++ -O2`. Timings include per-call `steady_clock`
 overhead. Only order adds (with matching) are timed; cancellations are not benchmarked.
 

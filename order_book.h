@@ -6,6 +6,8 @@
 #include <vector>
 #include <cstddef>
 #include <functional>
+#include <unordered_set>
+#include <optional>
 #include <iostream>
 
 struct Trade {
@@ -19,11 +21,26 @@ class OrderBook {
 public:
     // Add a new limit order. Attempts to match it against the book first;
     // whatever quantity isn't filled gets rested in the book.
-    // Returns the trades generated.
+    // Returns the trades generated. Invalid or reused IDs throw std::invalid_argument.
+    // Order IDs must remain unique even after an order is filled or cancelled.
     std::vector<Trade> addOrder(Order order);
 
     // Cancel a resting order by id. O(1) average case.
     bool cancelOrder(uint64_t order_id);
+
+    // Decrease resting quantity without changing FIFO priority. Returns false
+    // if the ID is absent or the requested quantity is not a strict reduction.
+    bool reduceOrder(uint64_t order_id, int new_quantity);
+
+    // Amend a resting order. Decreases at the same price keep FIFO priority;
+    // price changes or size increases lose time priority and may execute.
+    // Returns generated trades. Throws on invalid quantities/prices or absent ID.
+    std::vector<Trade> amendOrder(uint64_t order_id, double new_price, int new_quantity);
+
+    // Read-only views for market data and deterministic correctness tests.
+    std::optional<double> bestBid() const;
+    std::optional<double> bestAsk() const;
+    std::vector<Order> restingOrders() const;
 
     void printBook() const;
 
@@ -35,20 +52,24 @@ public:
 
 private:
     // Buy side: highest price first  -> descending order
-    // std::map is sorted ascending by default, so we use std::greater<double>
-    std::map<double, std::list<Order>, std::greater<double>> buy_levels_;
+    // All matching and price-level ordering uses integer cents (tick size 0.01).
+    std::map<int64_t, std::list<Order>, std::greater<int64_t>> buy_levels_;
 
     // Sell side: lowest price first -> ascending order (map's default)
-    std::map<double, std::list<Order>> sell_levels_;
+    std::map<int64_t, std::list<Order>> sell_levels_;
 
     // Fast lookup for cancellation: order_id -> (side, price, iterator into the list)
     struct OrderLocation {
         Side side;
-        double price;
+        int64_t price_ticks;
         std::list<Order>::iterator it;
     };
     std::unordered_map<uint64_t, OrderLocation> order_index_;
 
+    // IDs are unique for the lifetime of the book, even after fill or cancel.
+    std::unordered_set<uint64_t> seen_order_ids_;
+
+    std::vector<Trade> routeValidatedOrder(Order incoming, int64_t price_ticks);
     std::vector<Trade> matchBuy(Order& incoming);
     std::vector<Trade> matchSell(Order& incoming);
 };
