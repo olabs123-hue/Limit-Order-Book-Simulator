@@ -47,16 +47,16 @@ public:
 
 private:
     // Buy side: highest price first  -> descending order
-    // std::map is sorted ascending by default, so we use std::greater<double>
-    std::map<double, std::list<Order>, std::greater<double>> buy_levels_;
+    // All matching and price-level ordering uses integer cents (tick size 0.01).
+    std::map<int64_t, std::list<Order>, std::greater<int64_t>> buy_levels_;
 
     // Sell side: lowest price first -> ascending order (map's default)
-    std::map<double, std::list<Order>> sell_levels_;
+    std::map<int64_t, std::list<Order>> sell_levels_;
 
     // Fast lookup for cancellation: order_id -> (side, price, iterator into the list)
     struct OrderLocation {
         Side side;
-        double price;
+        int64_t price_ticks;
         std::list<Order>::iterator it;
     };
     std::unordered_map<uint64_t, OrderLocation> order_index_;
