@@ -111,3 +111,63 @@ TEST(DurableJournal, RejectsInvalidCommandsBeforeWriting) {
     EXPECT_THROW(journal.append({loblog::Kind::Amend,1,0,0,2}),std::invalid_argument);
     EXPECT_TRUE(journal.records().empty());
 }
+
+
+TEST(DurableJournalBatch, GroupAppendReopensInOriginalOrder) {
+    TempPath file;
+    const std::vector<loblog::Command> batch{
+        submit(1,0,9900,10), submit(2,1,10100,6),
+        submit(3,0,9800,2), submit(4,1,10200,5)
+    };
+    {
+        loblog::Journal journal(file.name);
+        journal.appendBatch(batch);
+        EXPECT_EQ(journal.records().size(),4u);
+        journal.append(submit(5,0,9700,4));
+    }
+    loblog::Journal reopened(file.name);
+    ASSERT_EQ(reopened.records().size(),5u);
+    for(std::size_t i=0;i<batch.size();++i) {
+        EXPECT_EQ(reopened.records()[i].id,batch[i].id);
+        EXPECT_EQ(reopened.records()[i].price_ticks,batch[i].price_ticks);
+        EXPECT_EQ(reopened.records()[i].quantity,batch[i].quantity);
+    }
+    EXPECT_EQ(reopened.records()[4].id,5u);
+}
+
+TEST(DurableJournalBatch, RejectsEntireInvalidBatchBeforeWriting) {
+    TempPath file;
+    loblog::Journal journal(file.name);
+    const std::vector<loblog::Command> invalid{
+        submit(1,0,9900,10), submit(2,1,10100,0)
+    };
+    EXPECT_THROW(journal.appendBatch(invalid),std::invalid_argument);
+    EXPECT_TRUE(journal.records().empty());
+    EXPECT_EQ(journal.records().size(),0u);
+    journal.appendBatch({submit(3,0,9900,3)});
+    EXPECT_EQ(journal.records().size(),1u);
+}
+
+TEST(DurableJournalBatch, EmptyBatchIsNoOp) {
+    TempPath file;
+    loblog::Journal journal(file.name);
+    journal.appendBatch({});
+    EXPECT_TRUE(journal.records().empty());
+}
+
+TEST(DurableJournalBatch, TruncatedBatchTailReplaysOnlyCompleteRecords) {
+    TempPath file;
+    {
+        loblog::Journal journal(file.name);
+        journal.appendBatch({
+            submit(1,0,9900,3),submit(2,1,10100,4),submit(3,0,9900,5)
+        });
+    }
+    ASSERT_EQ(::truncate(file.name.c_str(),static_cast<off_t>(2*loblog::kRecordSize+7)),0);
+    loblog::Journal recovered(file.name);
+    ASSERT_EQ(recovered.records().size(),2u);
+    EXPECT_EQ(recovered.records()[0].id,1u);
+    EXPECT_EQ(recovered.records()[1].id,2u);
+    // Group fsync is not crash-atomic: complete records can be recovered even
+    // when other records from their original group are missing.
+}
