@@ -49,6 +49,10 @@ A separate POSIX-only `CommittedBatchJournal` uses explicit BEGIN and COMMIT rec
 
 The [112-byte committed-batch interruption matrix](docs/BATCH_CRASH_MATRIX.md) tests every incomplete prefix of a two-command batch, verifies rollback to the previous complete frame and subsequent successful append, and rejects representative fully sized corrupted frames. It also tests cross-process cooperative writer exclusion. These deterministic file-manipulation tests are not physical power-failure simulations or client-level exactly-once guarantees.
 
+## Integrated matching + committed-batch performance evidence
+
+The [CI-backed integrated workload benchmark](docs/INTEGRATED_BATCH_RESULTS.md) compares direct in-memory matching to the full framed `JournaledBatchOrderBook` path (preflight, append, one `fsync` per batch and matching) using 96 batches of eight synthetic submit/cancel/reduce/amend commands. Both modes produced 192 trades and 864 filled units, with empty final books. Across three short GitHub-hosted trials, integrated journal throughput ranged from approximately **18.1K to 22.3K commands/s**; the in-memory comparator ranged from about **12.5M to 16.2M commands/s**. These are *small synthetic comparison measurements*, not exchange throughput or guaranteed production latency. Recovery was checked outside the timed section.
+
 ## Price representation
 
 The engine uses integer cent ticks for bid/ask price-level ordering and matching comparisons, avoiding floating-point values as keys in the core maps. To preserve the existing C++ demo and tests, incoming API prices remain `double` and are converted once to integer cents after strict finite/positive, 0.01-grid and range checks. This is a configurable product-specific limitation: instruments requiring fractional-cent ticks would need a different tick scale and API. No claim of general-purpose exchange price support is made.
