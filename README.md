@@ -37,6 +37,12 @@ ctest --test-dir build --output-on-failure
 order's price, partial fills on both sides, price priority, FIFO time priority within a level,
 cancellation, pruning of empty price levels, and randomized invariants. CI runs them on every push.
 
+## Mixed-operation benchmark (new)
+
+Build with CMake, then run `./build/lob_mixed_benchmark` (or the equivalent executable path on Windows). This seeded **100,000-command synthetic** workload comprises approximately 60% submissions, 30% cancellation attempts and 10% size-reduction attempts. It reports per-operation p50, p99, p99.9 and max latencies, hit/miss counts, and total wall throughput including random-number generation and timing overhead. Candidate cancellations and reductions intentionally sample historical IDs, including IDs that may already be filled or cancelled.
+
+Results depend on CPU, compiler, process scheduling and the state produced by this seed. There is no validated performance result for this new benchmark yet; do not put a number on a CV until the run and methodology have been checked.
+
 ## Benchmark results
 
 **Historical baseline only:** These measurements predate PR #1's validation, ID-tracking, oracle and new APIs. Do not reuse them as performance measurements of the hardened branch without rerunning `lob_benchmark` under comparable conditions. The 1M-order benchmark measures only order additions and does not cover cancellation, reductions, network or replay latency.
