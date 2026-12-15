@@ -574,3 +574,46 @@ TEST(OrderBookDifferential, SeededMixedCommandsMatchIndependentOracle) {
         }
     }
 }
+
+
+// ---------------------------------------------------------------- integer tick price grid (0.01)
+
+TEST(OrderBookPriceTicks, AdjacentCentTicksStayDistinctAndCrossCorrectly) {
+    OrderBook book;
+    book.addOrder(makeOrder(1, Side::SELL, 100.02, 3));
+    book.addOrder(makeOrder(2, Side::SELL, 100.01, 4));
+    EXPECT_EQ(book.askLevelCount(), 2u);
+    ASSERT_TRUE(book.bestAsk().has_value());
+    EXPECT_DOUBLE_EQ(*book.bestAsk(), 100.01);
+    const auto trades = book.addOrder(makeOrder(3, Side::BUY, 100.01, 4));
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].sell_order_id, 2u);
+    EXPECT_DOUBLE_EQ(trades[0].price, 100.01);
+    ASSERT_TRUE(book.bestAsk().has_value());
+    EXPECT_DOUBLE_EQ(*book.bestAsk(), 100.02);
+}
+
+TEST(OrderBookPriceTicks, RejectFractionalTicksWithoutMutatingBookOrReusingId) {
+    OrderBook book;
+    book.addOrder(makeOrder(1, Side::SELL, 101.00, 9));
+    EXPECT_THROW(book.addOrder(makeOrder(2, Side::BUY, 101.005, 9)), std::invalid_argument);
+    EXPECT_THROW(book.addOrder(makeOrder(3, Side::BUY, 0.001, 9)), std::invalid_argument);
+    EXPECT_THROW(book.addOrder(makeOrder(4, Side::BUY, 1e15, 9)), std::invalid_argument);
+    EXPECT_EQ(book.restingOrderCount(), 1u);
+    auto trades = book.addOrder(makeOrder(2, Side::BUY, 101.00, 9));
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].quantity, 9);
+}
+
+TEST(OrderBookPriceTicks, DecimalBoundaryAndCancellationHaveStableIndex) {
+    OrderBook book;
+    book.addOrder(makeOrder(1, Side::BUY, 0.01, 11));
+    book.addOrder(makeOrder(2, Side::BUY, 0.02, 12));
+    book.addOrder(makeOrder(3, Side::SELL, 0.03, 13));
+    EXPECT_DOUBLE_EQ(*book.bestBid(), 0.02);
+    EXPECT_TRUE(book.cancelOrder(2));
+    EXPECT_DOUBLE_EQ(*book.bestBid(), 0.01);
+    EXPECT_TRUE(book.cancelOrder(1));
+    EXPECT_FALSE(book.bestBid().has_value());
+    EXPECT_DOUBLE_EQ(*book.bestAsk(), 0.03);
+}
