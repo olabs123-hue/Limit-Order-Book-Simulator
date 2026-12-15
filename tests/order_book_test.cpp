@@ -640,10 +640,11 @@ TEST(OrderBookPriceTicks, DecimalBoundaryAndCancellationHaveStableIndex) {
 
 namespace {
 struct ReplayCommand {
-    int kind; // 0: submit, 1: cancel, 2: reduce
+    int kind; // 0: submit, 1: cancel, 2: reduce, 3: amend
     Order order;
     uint64_t target;
     int quantity;
+    double new_price = 0.0;
 };
 
 uint64_t updateDigest(uint64_t hash, uint64_t value) {
@@ -680,8 +681,23 @@ uint64_t applyCommand(OrderBook& book, const ReplayCommand& command, uint64_t di
         }
     } else if (command.kind == 1) {
         digest = updateDigest(digest, book.cancelOrder(command.target) ? 1u : 0u);
-    } else {
+    } else if (command.kind == 2) {
         digest = updateDigest(digest, book.reduceOrder(command.target, command.quantity) ? 1u : 0u);
+    } else {
+        try {
+            const auto trades = book.amendOrder(command.target, command.new_price, command.quantity);
+            digest = updateDigest(digest, trades.size());
+            for (const auto& trade : trades) {
+                digest = updateDigest(digest, trade.buy_order_id);
+                digest = updateDigest(digest, trade.sell_order_id);
+                digest = updateDigest(digest, static_cast<uint64_t>(std::llround(trade.price * 100.0)));
+                digest = updateDigest(digest, static_cast<uint64_t>(trade.quantity));
+            }
+        } catch (const std::invalid_argument&) {
+            // Historic or filled IDs cannot be amended; rejected commands
+            // remain in the replay log and have deterministic outcomes.
+            digest = updateDigest(digest, UINT64_MAX);
+        }
     }
     return digest;
 }
@@ -702,8 +718,8 @@ TEST(OrderBookReplay, RepeatedMixedCommandLogRebuildsIdenticalTradesAndBook) {
                 ticks(rng) / 100.0, sizes(rng), static_cast<uint64_t>(i)}, 0, 0});
         } else {
             const auto target = 1u + (rng() % (nextId - 1));
-            log.push_back({kind < 9 ? 1 : 2,
-                Order{0, Side::BUY, 1.0, 1, 0}, target, sizes(rng)});
+            log.push_back({kind < 8 ? 1 : kind < 9 ? 2 : 3,
+                Order{0, Side::BUY, 1.0, 1, 0}, target, sizes(rng), ticks(rng) / 100.0});
         }
     }
     uint64_t referenceTrades = 0;
