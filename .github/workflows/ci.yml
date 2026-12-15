@@ -58,3 +58,27 @@ jobs:
           name: lob-mixed-benchmark-evidence
           path: benchmark-evidence/
           retention-days: 30
+
+  journal-benchmark-evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure release journal benchmark
+        run: cmake -S . -B build-journal-bench -DCMAKE_BUILD_TYPE=Release
+      - name: Compile comparison benchmark
+        run: cmake --build build-journal-bench --target lob_journal_benchmark --parallel 2
+      - name: Capture three matched trials
+        shell: bash
+        run: |
+          mkdir -p journal-benchmark-evidence
+          echo "commit=${GITHUB_SHA}" > journal-benchmark-evidence/metadata.txt
+          uname -a >> journal-benchmark-evidence/metadata.txt
+          lscpu >> journal-benchmark-evidence/metadata.txt
+          c++ --version >> journal-benchmark-evidence/metadata.txt
+          ./build-journal-bench/lob_journal_benchmark 2>&1 | tee journal-benchmark-evidence/results.txt
+      - name: Upload raw comparison data
+        uses: actions/upload-artifact@v4
+        with:
+          name: lob-journal-overhead
+          path: journal-benchmark-evidence/
+          retention-days: 30
