@@ -43,6 +43,10 @@ if(UNIX)
   add_executable(lob_journal_benchmark benchmarks/journal_overhead.cpp)
   target_link_libraries(lob_journal_benchmark PRIVATE order_book)
 
+  add_executable(committed_batch_journal_tests tests/committed_batch_journal_test.cpp)
+  target_link_libraries(committed_batch_journal_tests PRIVATE order_book GTest::gtest_main)
+  gtest_discover_tests(committed_batch_journal_tests)
+
   add_executable(durable_command_log_tests tests/durable_command_log_test.cpp)
   target_link_libraries(durable_command_log_tests PRIVATE order_book GTest::gtest_main)
   gtest_discover_tests(durable_command_log_tests)
