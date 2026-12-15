@@ -32,7 +32,7 @@ std::vector<Command> makeBatch(uint64_t& seed,uint64_t id) {
     const int64_t price=10000+static_cast<int64_t>(nextRandom(seed)%6);
     const int32_t sellQty=15+static_cast<int32_t>(nextRandom(seed)%8);
     const int32_t buyQty=2+static_cast<int32_t>(nextRandom(seed)%4);
-    const int32_t newQty=8+static_cast<int32_t>(nextRandom(seed)%3);
+    const int32_t newQty=6+static_cast<int32_t>(nextRandom(seed)%3);
     const int32_t secondBuy=2+static_cast<int32_t>(nextRandom(seed)%3);
     return {
         {Kind::Submit,id,1,price,sellQty},
