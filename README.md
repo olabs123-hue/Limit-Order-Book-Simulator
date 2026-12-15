@@ -15,6 +15,12 @@ A single-threaded C++17 price-time-priority limit order book matching engine and
 
 The test suite deterministically regenerates a 5,000-command synthetic sequence (submit, cancel, reduce, amend), executes it five times against fresh matching engines and compares canonical trade-event and final-book digests. The reproducibility check is **in-memory replay of a generated command sequence**, not an append-only durable journal, restart recovery, or live-exchange replay. The test encodes rejected amendments of stale IDs as a deterministic outcome.
 
+## Experimental POSIX append-only command journal (separate feature branch)
+
+`durable_command_log.h` implements a small **POSIX-only** record file with an explicit 32-byte little-endian format, version marker, CRC32 per record and `fsync` after each command append. Reopening validates the complete-record checksums and repairs a truncated trailing record; complete-record corruption causes recovery to fail rather than silently skipping data. `tests/durable_command_log_test.cpp` exercises reopen and replay, torn-tail handling, corruption detection, and invalid-command rejection. Run CMake/CTest on Linux or macOS.
+
+**Important limitations:** The command journal and `OrderBook` are deliberately separate components: no transactional, atomic guarantee links writing a command to applying its effects. A journal entry may exist after a process failure before its command was applied; recovery therefore replays the validated command stream from an empty book instead of assuming any previous in-memory state survived. There is no snapshot/checkpoint, file locking, cross-process writer exclusion, directory `fsync` for a newly created journal, or recovery from mid-file corruption. The journal is a correctness prototype, **not** a production durable exchange or an exactly-once trading pipeline. All serialized values in this format are synthetic, integer-cent instrument examples.
+
 ## Price representation
 
 The engine uses integer cent ticks for bid/ask price-level ordering and matching comparisons, avoiding floating-point values as keys in the core maps. To preserve the existing C++ demo and tests, incoming API prices remain `double` and are converted once to integer cents after strict finite/positive, 0.01-grid and range checks. This is a configurable product-specific limitation: instruments requiring fractional-cent ticks would need a different tick scale and API. No claim of general-purpose exchange price support is made.
