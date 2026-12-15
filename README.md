@@ -7,9 +7,13 @@ A single-threaded C++17 price-time-priority limit order book matching engine and
 - Reject invalid order sides, non-positive quantities, non-finite/non-positive prices, and reused IDs before processing an incoming order. IDs are unique for the lifetime of a book, including after fill and cancellation.
 - `reduceOrder(id, new_quantity)` permits a strictly positive decrease without losing FIFO priority. `amendOrder(id, price, quantity)` retains time priority on same-price decreases or no-op amendments; increases or price changes lose that priority, remove the old resting order, and may execute against the opposite side. Unknown orders or invalid replacements are rejected before state mutation. Allocation failures are not transactionally rolled back.
 - `bestBid()`, `bestAsk()`, and `restingOrders()` provide read-only snapshots for inspection and testing; the snapshots allocate and are not part of the benchmarked hot path.
-- A deliberately simple independent reference matcher checks trade IDs, prices, quantities, FIFO ordering, remaining orders, and top-of-book results under five deterministic 3,000-command mixed-operation sequences. GitHub Actions also runs ASan/UBSan when this PR is merged.
+- A deliberately simple independent reference matcher checks trade IDs, prices, quantities, FIFO ordering, remaining orders, and top-of-book results under five deterministic 3,000-command mixed-operation sequences. An additional four seeded 2,500-command suites exercise full order amendments against the independent oracle, including repricing and priority loss. GitHub Actions also runs ASan/UBSan when this PR is merged.
 
 **Limitations:** Prices enter the legacy public API as `double`, but are validated on a 0.01 grid and represented as `int64_t` cents inside the price-level maps; trade and snapshot APIs still expose decimal `double` values. Prices must be finite, positive, on-grid and within the exact integer-conversion bound. Fully integer-typed external commands remain future work. The code is not thread-safe. `addOrder` allocates for trades and resting orders, and the lifetime ID set grows with the number of accepted commands. No guarantee of strong exception safety under allocator failures is made. This is not order-gateway validation, risk management, or a durable matching engine.
+
+## Deterministic replay evidence
+
+The test suite deterministically regenerates a 5,000-command synthetic sequence (submit, cancel, reduce, amend), executes it five times against fresh matching engines and compares canonical trade-event and final-book digests. The reproducibility check is **in-memory replay of a generated command sequence**, not an append-only durable journal, restart recovery, or live-exchange replay. The test encodes rejected amendments of stale IDs as a deterministic outcome.
 
 ## Price representation
 
