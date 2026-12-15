@@ -16,6 +16,9 @@ target_link_libraries(lob_demo PRIVATE order_book)
 add_executable(lob_benchmark benchmark.cpp)
 target_link_libraries(lob_benchmark PRIVATE order_book)
 
+add_executable(lob_mixed_benchmark benchmarks/mixed_workload.cpp)
+target_link_libraries(lob_mixed_benchmark PRIVATE order_book)
+
 # ---- tests (GoogleTest) ----
 include(FetchContent)
 FetchContent_Declare(
