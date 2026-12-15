@@ -34,3 +34,10 @@ target_link_libraries(order_book_tests PRIVATE order_book GTest::gtest_main)
 
 include(GoogleTest)
 gtest_discover_tests(order_book_tests)
+
+# POSIX journal and recovery tests; the journal uses open/pread/pwrite/fsync.
+if(UNIX)
+  add_executable(durable_command_log_tests tests/durable_command_log_test.cpp)
+  target_link_libraries(durable_command_log_tests PRIVATE order_book GTest::gtest_main)
+  gtest_discover_tests(durable_command_log_tests)
+endif()
